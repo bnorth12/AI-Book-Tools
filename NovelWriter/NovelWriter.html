@@ -3096,7 +3096,10 @@ let activeAICallCount = 0;
 				? facts.items.map(function (it) { return { id: it.id, text: it.text, mustInclude: it.mustInclude }; }).sort(function (a, b) { return String(a.id || '').localeCompare(String(b.id || '')); })
 				: null;
 			var sceneIds = nwApprovedSceneIds(n, target);
-			return nwTextHash(JSON.stringify([bp, reqPart, items, sceneIds]));
+			// #167 C1: the AI plan request sends this chapter outline (same digest), so it is a plan input.
+			// Adding it changes every fingerprint: plans saved before this upgrade show stale once, by design.
+			var outline = digestText(String((target.chapterOutlines || [])[n - 1] || ''), 1000);
+			return nwTextHash(JSON.stringify([bp, reqPart, items, sceneIds, outline]));
 		}
 
 		function nwComputeWorldFrom(n, target) {
@@ -11641,6 +11644,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		        if (!Object.prototype.hasOwnProperty.call(normalizedNovelData, 'chapterFlags')) {
 		            delete mergedNovelData.chapterFlags;
 		        } else if (!Array.isArray(normalizedNovelData.chapterFlags)) {
+		            nwNoteWrongTypeField('chapterFlags');
 		            console.warn('normalizeImportedSessionData: chapterFlags is not an array; keeping as-is', normalizedNovelData.chapterFlags);
 		            mergedNovelData.chapterFlags = normalizedNovelData.chapterFlags;
 		        } else {

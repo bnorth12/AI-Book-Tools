@@ -1,6 +1,7 @@
 /**
  * Offline smoke for slot 4p writing plans (REQ-WP-01..07 + WP:P12).
  * #167 batch 1 adds OUTL (C1-6), EST (C1-7), KAW (B3/C1-10) and PAGEERR (C1-8, meta-check).
+ * #167 b1 fix adds OUTLSTALE + OUTLWS (Copilot C1) and KAWFLAGS (Copilot C2), each with a MUT row.
  * NW_SMOKE_INJECT_PAGEERR=1 throws one uncaught error per page (used by the PAGEERR meta-check only).
  * No network, no API key. Mutations copy the HTML and substitute one real code anchor. Each must turn its named check red.
  *
@@ -633,6 +634,66 @@ async function runSuite(page, only) {
       } catch (e) { fail('EST', e && e.stack || e); }
     }
 
+    if (want('OUTLSTALE')) {
+      try {
+        applyBook(book);
+        novelData.chapterOutlines = ['OUTLSTALE ch1 original outline.', 'OUTLSTALE ch2 outline.'];
+        window.callAI = async function () { return { items: [{ kind: 'beat', label: 'OUTLSTALE beat', detail: '' }] }; };
+        const built = await nwBuildWritingPlan(1, { useAI: true });
+        const freshStale = nwPlanIsStale(1);
+        const freshNeeds = nwBatchPlanNeedsBuild(1);
+        novelData.chapterOutlines[0] = 'OUTLSTALE ch1 REVISED outline, new direction.';
+        const editStale = nwPlanIsStale(1);
+        const editNeeds = nwBatchPlanNeedsBuild(1);
+        novelData.chapterOutlines[1] = 'OUTLSTALE ch2 outline edited.';
+        novelData.chapterOutlines[0] = 'OUTLSTALE ch1 original outline.';
+        const otherStale = nwPlanIsStale(1);
+        if (!built || !built.ok) fail('OUTLSTALE', 'build failed: ' + JSON.stringify(built));
+        else if (freshStale || freshNeeds) fail('OUTLSTALE', 'fresh plan reads stale=' + freshStale + ' needsBuild=' + freshNeeds);
+        else if (!editStale) fail('OUTLSTALE', 'outline-only edit left nwPlanIsStale(1) false');
+        else if (!editNeeds) fail('OUTLSTALE', 'outline-only edit left nwBatchPlanNeedsBuild(1) false');
+        else if (otherStale) fail('OUTLSTALE', 'chapter-2 outline edit made chapter-1 plan stale');
+        else pass('OUTLSTALE');
+      } catch (e) { fail('OUTLSTALE', e && e.stack || e); }
+    }
+
+    if (want('OUTLWS')) {
+      try {
+        applyBook(book);
+        novelData.chapterOutlines = ['OUTLWS ch1 outline text.', 'OUTLWS ch2.'];
+        window.callAI = async function () { return { items: [{ kind: 'beat', label: 'OUTLWS beat', detail: '' }] }; };
+        const built = await nwBuildWritingPlan(1, { useAI: true });
+        novelData.chapterOutlines[0] = '  OUTLWS   ch1\n\toutline  text.  \n';
+        const wsStale = nwPlanIsStale(1);
+        const wsNeeds = nwBatchPlanNeedsBuild(1);
+        if (!built || !built.ok) fail('OUTLWS', 'build failed: ' + JSON.stringify(built));
+        else if (wsStale || wsNeeds) fail('OUTLWS', 'whitespace-only outline change made the plan stale=' + wsStale + ' needsBuild=' + wsNeeds);
+        else pass('OUTLWS');
+      } catch (e) { fail('OUTLWS', e && e.stack || e); }
+    }
+
+    if (want('KAWFLAGS')) {
+      try {
+        const VALUE = 'KAWFLAGS-VALUE-167-do-not-show';
+        const file = { genre: 'mystery', title: 'KAWFLAGS import', numChapters: 2, chapters: ['', ''], chapterFlags: VALUE };
+        const toast = document.getElementById('nwToast');
+        if (toast) { toast.textContent = ''; toast.hidden = true; }
+        const input = document.getElementById('importFile');
+        const dt = new DataTransfer();
+        dt.items.add(new File([JSON.stringify(file)], 'kawflags167.json', { type: 'application/json' }));
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        const t0 = Date.now();
+        while (Date.now() - t0 < 5000 && !(toast && !toast.hidden && /wrong type/.test(toast.textContent || ''))) await new Promise((r) => setTimeout(r, 25));
+        const text = toast ? String(toast.textContent || '') : '';
+        if (!toast || toast.hidden || !/wrong type/.test(text)) fail('KAWFLAGS', 'no visible notice for chapterFlags-only wrong type; toast=' + JSON.stringify(text));
+        else if (text.indexOf('chapterFlags') < 0) fail('KAWFLAGS', 'notice does not name chapterFlags: ' + JSON.stringify(text));
+        else if (text.indexOf(VALUE) >= 0) fail('KAWFLAGS', 'notice leaked a field value');
+        else if (novelData.chapterFlags !== VALUE) fail('KAWFLAGS', 'chapterFlags not kept as-is: ' + typeof novelData.chapterFlags);
+        else pass('KAWFLAGS');
+      } catch (e) { fail('KAWFLAGS', e && e.stack || e); }
+    }
+
     if (want('KAW')) {
       try {
         const VALUE = 'KAW-VALUE-167-do-not-show';
@@ -698,7 +759,10 @@ const names = {
   P12: 'a plan edit during pause is refused',
   OUTL: 'AI plan request carries this chapter outline only, capped at 1000 chars',
   EST: 'estimate counts plan builds only for missing or stale plans',
-  KAW: 'import keep-and-warn shows one on-screen notice naming the fields, no values'
+  KAW: 'import keep-and-warn shows one on-screen notice naming the fields, no values',
+  OUTLSTALE: 'an outline-only edit makes the plan stale and needing a build (C1)',
+  OUTLWS: 'a whitespace-only outline change keeps the plan fresh (digestText normalization)',
+  KAWFLAGS: 'a chapterFlags-only wrong type shows the on-screen notice, no value (C2)'
 };
 if (!ONLY && !green.P10) {
   const parts = ['P10a', 'P10b', 'P10c', 'P10d', 'P10e'].filter((id) => green[id] && green[id].ok);
@@ -724,7 +788,10 @@ const mutations = [
   ['WP:P12', 'return nwBatchSetupIsLocked();', 'return nwBatchIsLocked();', 'P12'],
   ['MUT-OUTL', " + ' Chapter outline: ' + JSON.stringify(digestText(String((novelData.chapterOutlines || [])[n - 1] || ''), 1000)) }", ' }', 'OUTL'],
   ['MUT-EST', '                if (plannedList) planBuildCalls = plannedList.filter(nwBatchPlanNeedsBuild).length;\n', '', 'EST'],
-  ['MUT-KAW', "nwNotify('Import kept fields with the wrong type: ' + nwImportWrongTypeSink.join(', ') + '. Check them before generating.', { level: 'warn', visible: true });", 'void 0;', 'KAW']
+  ['MUT-KAW', "nwNotify('Import kept fields with the wrong type: ' + nwImportWrongTypeSink.join(', ') + '. Check them before generating.', { level: 'warn', visible: true });", 'void 0;', 'KAW'],
+  ['MUT-OUTLSTALE', 'return nwTextHash(JSON.stringify([bp, reqPart, items, sceneIds, outline]));', 'return nwTextHash(JSON.stringify([bp, reqPart, items, sceneIds]));', 'OUTLSTALE'],
+  ['MUT-OUTLWS', "var outline = digestText(String((target.chapterOutlines || [])[n - 1] || ''), 1000);", "var outline = String((target.chapterOutlines || [])[n - 1] || '');", 'OUTLWS'],
+  ['MUT-KAWFLAGS', "nwNoteWrongTypeField('chapterFlags');\n", '', 'KAWFLAGS']
 ];
 
 for (const [id, from, to, kills] of mutations) {
