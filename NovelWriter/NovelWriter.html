@@ -744,7 +744,7 @@ Synced: 2026-04-19
 		// NW.GEN2: The novelData object SHALL be the single source of truth for all session state; collectData() SHALL populate it from the DOM before any LLM call.
 		// NW.GEN3: The requestLog object SHALL record the last prompt, response, status, token usage, cost, and originating tab for every LLM call.
 		// NW.GEN4: callAI() SHALL be the sole gateway for all LLM calls, enforcing: API key validation, loading indicator toggling, execution HUD updates, request log updates, and JSON response parsing.
-		// NW.GEN5: Session export SHALL produce a schema-versioned JSON envelope (schemaVersion: '1.0') containing novelData and metadata; import SHALL normalise either the envelope or bare novelData format.
+		// NW.GEN5: Session export SHALL produce a schema-versioned JSON envelope (schemaVersion: '2.1', Story Core 2.1 since #181; 1.0 and 2.0 envelopes still import) containing novelData and metadata; import SHALL normalise either the envelope or bare novelData format.
 		// NW.GEN6: showTab() SHALL manage active tab CSS class, trigger tab-specific initialisation (e.g., updateBookTab, updateChapterSubpages), and update the nav bar active state.
 		// NW.GEN7: DOMContentLoaded SHALL initialise the app by calling showTab(1), syncCharacterEntries(), syncSubplotEntries(), renderPromptManagerTable(), and renderExecutionStatus().
 		// NW.GEN8: The app SHALL NOT store the API key in any persistent storage; it SHALL exist only in the DOM input and novelData for the lifetime of the page session.
@@ -11430,7 +11430,7 @@ return c && c.name && c.backstory && c.arc; });
 
 
 		    // ---- NW.GEN: Session Import/Export Functions ----
-		    // NW.GEN.SES.1: exportSession() SHALL serialise novelData into a schema-versioned JSON envelope (schemaVersion: '1.0') and trigger a file download.
+		    // NW.GEN.SES.1: exportSession() SHALL serialise novelData into a schema-versioned JSON envelope (schemaVersion: '2.1', #181) and trigger a file download.
 		    // NW.GEN.SES.2: importSession() SHALL accept a JSON file, detect whether it is an envelope or bare novelData, normalise it, and restore the full UI state.
 // SEC-SWEEP #180 shared copy: begin
 		    // isSecretField + helpers below are a verbatim copy of HerbalBookForge.html (SEC-SWEEP #180); keep in sync
@@ -11504,6 +11504,30 @@ function isSecretField(k) { const n = normalizeName(k);
 
 // SEC-SWEEP #180 shared copy: end
 
+		    // #181 Story Core 2.1: NovelWriter session exports name this contract version (schema/story-core-2.1.json).
+		    const NW_STORY_CORE_VERSION = '2.1';
+		    const NW_IMPORT_SCHEMA_VERSIONS = ['1.0', '2.0', '2.1'];
+		    // #181 key hygiene for requestLog (object from NovelWriter, array from BookEditor exports).
+		    // Runs over property NAMES and string VALUES after an NFKD fold: combining marks, ZWSP/ZWNJ/ZWJ/WJ/SHY/BOM
+		    // and full-width forms are folded away and case is ignored before matching.
+		    function nwFoldForRedaction(v) {
+		        return String(v).normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\u00AD\u180E\u200B-\u200F\u2060-\u2064\uFEFF]/g, '').toLowerCase();
+		    }
+		    const NW_RL_FORBIDDEN_NAMES = ['authorization', 'proxyauthorization', 'apikey', 'xapikey', 'headers', 'cookie', 'setcookie'];
+		    const NW_RL_SECRET_VALUE = /(?:\bbearer\s+\S|\bauthorization\s*[:=]|\bapi\s*[-_]?\s*key\s*[:=]|\bxai-[a-z0-9]{6,}|\bsk-[a-z0-9]{12,})/;
+		    function nwRequestLogNameIsSecret(name) {
+		        const f = nwFoldForRedaction(name).replace(/[-_\s.]/g, '');
+		        return NW_RL_FORBIDDEN_NAMES.includes(f) || isSecretField(f) || isSecretField(name);
+		    }
+		    function nwRedactRequestLog(value) {
+		        if (Array.isArray(value)) return value.map(nwRedactRequestLog);
+		        if (typeof value === 'string') return NW_RL_SECRET_VALUE.test(nwFoldForRedaction(value)) ? '[REDACTED]' : value;
+		        if (!value || typeof value !== 'object') return value;
+		        return Object.fromEntries(Object.entries(value)
+		            .filter(([name]) => !nwRequestLogNameIsSecret(name))
+		            .map(([name, nested]) => [name, nwRedactRequestLog(nested)]));
+		    }
+
 		    // Export the entire session as JSON using the shared schema envelope.
 			function exportSession() {
 			    collectData();
@@ -11534,13 +11558,15 @@ function isSecretField(k) { const n = normalizeName(k);
 		        ...exportableNovelData
 		    } = novelData;
 		    const sessionData = stripSecretFields({
-			        schemaVersion: '1.0',
+			        schemaVersion: NW_STORY_CORE_VERSION,
+			        coreVersion: NW_STORY_CORE_VERSION,
 			        sourceTool: 'NovelWriter',
 			        sourceVersion: APP_VERSION,
 			        exportedAt: new Date().toISOString(),
+			        workType: 'fiction',
 			        novelData: {
 			            ...exportableNovelData,
-			            requestLog: { ...requestLog }
+			            requestLog: nwRedactRequestLog(Array.isArray(requestLog) ? requestLog.slice() : { ...requestLog })
 			        }
 			    });
 			    if (typeof nwTimingExportSnapshot === 'function') sessionData.nwTiming = nwTimingExportSnapshot();
@@ -11567,12 +11593,12 @@ function isSecretField(k) { const n = normalizeName(k);
 		    if (removedFields.length) {
 		        warnings.push(`Sensitive fields removed: ${removedFields.join(', ')}. If the file was shared, rotate your API key at console.x.ai.`);
 		    }
-		    const isSchemaEnvelope = rawData && typeof rawData === 'object' && rawData.schemaVersion === '1.0' && rawData.novelData && typeof rawData.novelData === 'object';
+		    const isSchemaEnvelope = rawData && typeof rawData === 'object' && NW_IMPORT_SCHEMA_VERSIONS.includes(rawData.schemaVersion) && rawData.novelData && typeof rawData.novelData === 'object';
 		    const isLegacyEnvelope = rawData && typeof rawData === 'object' && rawData.novelData && typeof rawData.novelData === 'object';
 		    const isBareLegacy = rawData && typeof rawData === 'object' && typeof rawData.genre === 'string' && Array.isArray(rawData.chapters);
 
 		    if (!isSchemaEnvelope && !isLegacyEnvelope && !isBareLegacy) {
-		        throw new Error('Unsupported session format. Expected shared schema v1.0 or legacy NovelWriter export.');
+		        throw new Error('Unsupported session format. Expected shared schema v1.0, Story Core 2.0/2.1, or legacy NovelWriter export.');
 		    }
 
 		    let normalizedNovelData;
@@ -11597,6 +11623,23 @@ function isSecretField(k) { const n = normalizeName(k);
 
 		    normalizedNovelData = stripSecretFields(normalizedNovelData);
 		    normalizedRequestLog = stripSecretFields(normalizedRequestLog);
+		    // #181: Story Core 2.1 typed legacy fields. Wrong types are named on screen (#167 B3 keep-and-warn policy);
+		    // non-array list fields are already replaced with [] by the merge below.
+		    if (normalizedNovelData && typeof normalizedNovelData === 'object') {
+		        ['genre', 'title', 'storyArc', 'generalPlot', 'setting', 'authorStyle', 'styleGuide', 'author', 'bookText', 'outlineImprovements'].forEach(function (k) {
+		            if (normalizedNovelData[k] !== undefined && typeof normalizedNovelData[k] !== 'string') nwWarnWrongType(k, typeof normalizedNovelData[k]);
+		        });
+		        ['numChapters', 'chapterLength'].forEach(function (k) {
+		            var v = normalizedNovelData[k];
+		            if (v !== undefined && !(Number.isInteger(v) && v >= 0)) nwWarnWrongType(k, typeof v);
+		        });
+		        ['characters', 'subplots', 'chapterOutlines', 'chapterArcs', 'chapters', 'editedChapters', 'chapterBlueprints', 'bookImprovementsWithStatus'].forEach(function (k) {
+		            if (normalizedNovelData[k] !== undefined && !Array.isArray(normalizedNovelData[k])) nwWarnWrongType(k, typeof normalizedNovelData[k]);
+		        });
+		    }
+		    // #181: requestLog entries go through the name+value redaction on import as well as export.
+		    normalizedRequestLog = nwRedactRequestLog(normalizedRequestLog);
+		    if (normalizedNovelData && normalizedNovelData.requestLog !== undefined) normalizedNovelData = { ...normalizedNovelData, requestLog: nwRedactRequestLog(normalizedNovelData.requestLog) };
 		    const mergedNovelData = {
 		            ...novelData,
 		            ...normalizedNovelData,
@@ -11693,7 +11736,8 @@ function isSecretField(k) { const n = normalizeName(k);
 		    mergedNovelData.bookId = (typeof nwAutosaveIsBookId === 'function' ? nwAutosaveIsBookId(normalizedNovelData.bookId) : false) ? normalizedNovelData.bookId : nwAutosaveNewBookId();
 		    return {
 		        novelData: mergedNovelData,
-		        requestLog: {
+		        // #181: a BookEditor array-shaped requestLog stays an array (Story Core 2.1 object-or-array).
+		        requestLog: Array.isArray(normalizedRequestLog) ? normalizedRequestLog.slice() : {
 		            ...requestLog,
 		            ...normalizedRequestLog
 		        },

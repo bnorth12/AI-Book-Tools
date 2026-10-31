@@ -345,7 +345,7 @@ test('NW-REG-08 Export Session produces schema-compliant JSON without sensitive 
   expect(exportedJson).not.toContain('access_token=hidden');
 
   // Required schema envelope fields
-  expect(parsed.schemaVersion).toBe('1.0');
+  expect(parsed.schemaVersion).toBe('2.1');
   expect(parsed.sourceTool).toBe('NovelWriter');
   expect(typeof parsed.sourceVersion).toBe('string');
   expect(typeof parsed.exportedAt).toBe('string');

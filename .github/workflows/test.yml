@@ -79,7 +79,7 @@ jobs:
         timeout-minutes: 5
         run: npm run test:smoke:nw-story-core-21
 
-      - name: Story Core 2.0 typed legacy novelData smoke (#181)
+      - name: Story Core 2.1 typed legacy novelData + requestLog smoke (#181)
         timeout-minutes: 5
         run: npm run test:smoke:nw-story-core-181
 

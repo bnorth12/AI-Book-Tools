@@ -1,0 +1,107 @@
+{
+  "schemaVersion": "2.1",
+  "coreVersion": "2.1",
+  "sourceTool": "NovelWriter",
+  "sourceVersion": "fixture",
+  "exportedAt": "2026-10-31T00:00:00Z",
+  "workType": "fiction",
+  "novelData": {
+    "title": "A Quiet Orbit",
+    "genre": "Science Fiction",
+    "numChapters": 2,
+    "chapterLength": 1500,
+    "pressurePoint": "The relay fails before the convoy arrives.",
+    "genreSpec": {
+      "primary": "science-fiction",
+      "subgenre": "space opera"
+    },
+    "styleProfile": {
+      "pov": "third-limited",
+      "tense": "past"
+    },
+    "characters": [
+      {
+        "name": "Mara Venn",
+        "backstory": "Relay engineer.",
+        "arc": "From caution to command.",
+        "role": "protagonist",
+        "notes": "",
+        "goal": "Keep the relay alive.",
+        "motivation": "Her brother is on the convoy.",
+        "conflict": "The station chief wants it shut down."
+      }
+    ],
+    "subplots": [
+      "The chief's debt"
+    ],
+    "chapterBlueprints": [
+      {
+        "chapter": 1,
+        "role": "opening setup",
+        "arcStep": "Mara finds the fault.",
+        "subplotPressure": [
+          "The chief's debt surfaces."
+        ],
+        "characterBeats": [
+          {
+            "name": "Mara Venn",
+            "beat": "Hides the fault log."
+          }
+        ],
+        "allowedPayoffs": [],
+        "deferredThreads": [
+          "Who cut the line"
+        ]
+      }
+    ],
+    "chapters": [
+      "",
+      ""
+    ],
+    "editedChapters": [
+      null,
+      "Edited text."
+    ],
+    "story": {
+      "book": {
+        "id": "bk_quiet_orbit",
+        "title": "A Quiet Orbit"
+      },
+      "chapters": [],
+      "scenes": []
+    },
+    "requestLog": {
+      "lastPrompt": "Write chapter 1 of A Quiet Orbit.",
+      "status": "Completed",
+      "returnedInfo": "Chapter 1 text.",
+      "tokenUsage": "Prompt: 120, Completion: 900",
+      "cost": "$0.0000",
+      "originTab": "tab6"
+    }
+  },
+  "ext": {
+    "novelWriter": {
+      "blueprintCast": [
+        {
+          "chapter": 1,
+          "names": [
+            "Mara Venn"
+          ]
+        }
+      ],
+      "subplotPressure": [
+        {
+          "chapter": 1,
+          "items": [
+            "The chief's debt surfaces."
+          ]
+        }
+      ],
+      "builtFrom": {
+        "planFingerprint": "fp_fixture_0001",
+        "outlineVersion": 3
+      },
+      "auditedTextHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

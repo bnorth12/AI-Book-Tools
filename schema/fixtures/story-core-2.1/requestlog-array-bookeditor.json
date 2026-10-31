@@ -1,0 +1,170 @@
+{
+  "schemaVersion": "2.1",
+  "coreVersion": "2.1",
+  "sourceTool": "BookEditor",
+  "sourceVersion": "fixture",
+  "exportedAt": "2026-10-31T00:00:00Z",
+  "workType": "fiction",
+  "novelData": {
+    "title": "A Quiet Orbit",
+    "genre": "Science Fiction",
+    "numChapters": 2,
+    "chapterLength": 1500,
+    "pressurePoint": "The relay fails before the convoy arrives.",
+    "genreSpec": {
+      "primary": "science-fiction",
+      "subgenre": "space opera"
+    },
+    "styleProfile": {
+      "pov": "third-limited",
+      "tense": "past"
+    },
+    "characters": [
+      {
+        "name": "Mara Venn",
+        "backstory": "Relay engineer.",
+        "arc": "From caution to command.",
+        "role": "protagonist",
+        "notes": "",
+        "goal": "Keep the relay alive.",
+        "motivation": "Her brother is on the convoy.",
+        "conflict": "The station chief wants it shut down."
+      }
+    ],
+    "subplots": [
+      "The chief's debt"
+    ],
+    "chapterBlueprints": [
+      {
+        "chapter": 1,
+        "role": "opening setup",
+        "arcStep": "Mara finds the fault.",
+        "subplotPressure": [
+          "The chief's debt surfaces."
+        ],
+        "characterBeats": [
+          {
+            "name": "Mara Venn",
+            "beat": "Hides the fault log."
+          }
+        ],
+        "allowedPayoffs": [],
+        "deferredThreads": [
+          "Who cut the line"
+        ]
+      }
+    ],
+    "chapters": [
+      "",
+      ""
+    ],
+    "editedChapters": [
+      null,
+      "Edited text."
+    ],
+    "story": {
+      "book": {
+        "id": "bk_quiet_orbit",
+        "title": "A Quiet Orbit"
+      },
+      "chapters": [],
+      "scenes": []
+    },
+    "requestLog": [
+      {
+        "prompt": "user: You are an expert book editor.\nAdd Chapter 1 of 2 to your context for analysis.\nDo not respond with suggestions yet—just confirm receipt with 'Received Chapter X of Y'.\nHere is the chapter text:\n1. \"Signal Drift\"\nMara detects a narrow",
+        "response": "Received Chapter 1 of 2",
+        "usage": {
+          "prompt_tokens": 220,
+          "completion_tokens": 7,
+          "total_tokens": 472,
+          "prompt_tokens_details": {
+            "text_tokens": 220,
+            "audio_tokens": 0,
+            "image_tokens": 0,
+            "cached_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 245,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          },
+          "num_sources_used": 0,
+          "cost_in_usd_ticks": 18368000
+        }
+      },
+      {
+        "prompt": "user: You are an expert book editor.\nAdd Chapter 2 of 2 to your context for analysis.\nDo not respond with suggestions yet—just confirm receipt with 'Received Chapter X of Y'.\nHere is the chapter text:\n2. \"Cold Start\"\nDuring a scheduled blac",
+        "response": "Received Chapter 2 of 2",
+        "usage": {
+          "prompt_tokens": 220,
+          "completion_tokens": 7,
+          "total_tokens": 558,
+          "prompt_tokens_details": {
+            "text_tokens": 220,
+            "audio_tokens": 0,
+            "image_tokens": 0,
+            "cached_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 331,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          },
+          "num_sources_used": 0,
+          "cost_in_usd_ticks": 23528000
+        }
+      },
+      {
+        "prompt": "user: You are an expert book editor.\nUsing the full book context of 17 chapters already provided, analyze this chapter text for improvement opportunities:\n1. \"Signal Drift\"\nMara detects a narrowband signal buried in reactor noise and argues",
+        "response": "[Chapter 1]:\nAdditions: Insert new opening text at chapter start—exactly 45 chars: \"Mara rubbed her tired eyes and focused again.\". *Why*: Establishes Mara's ex",
+        "usage": {
+          "prompt_tokens": 614,
+          "completion_tokens": 260,
+          "total_tokens": 8261,
+          "prompt_tokens_details": {
+            "text_tokens": 614,
+            "audio_tokens": 0,
+            "image_tokens": 0,
+            "cached_tokens": 64
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 7387,
+            "audio_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          },
+          "num_sources_used": 0,
+          "cost_in_usd_ticks": 469948000
+        }
+      }
+    ]
+  },
+  "ext": {
+    "novelWriter": {
+      "blueprintCast": [
+        {
+          "chapter": 1,
+          "names": [
+            "Mara Venn"
+          ]
+        }
+      ],
+      "subplotPressure": [
+        {
+          "chapter": 1,
+          "items": [
+            "The chief's debt surfaces."
+          ]
+        }
+      ],
+      "builtFrom": {
+        "planFingerprint": "fp_fixture_0001",
+        "outlineVersion": 3
+      },
+      "auditedTextHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

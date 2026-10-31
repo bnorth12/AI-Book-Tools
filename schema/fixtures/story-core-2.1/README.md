@@ -16,3 +16,13 @@ must get the same verdict under 2.1. Checked by `scripts/_smoke_nw_story_core_21
 | `invalid-outcome.json` | Fail | `outcome` outside `yes`/`no`/`yes-but`/`no-and` |
 
 Fixture values are synthetic; none are secrets.
+
+#181 (legacy 1.x `novelData` typing in 2.1; 2.0 stays frozen):
+
+| File | Expected | Covers |
+| --- | --- | --- |
+| `ext-novelwriter-roundtrip.json` | Pass | Typed 1.x fields, GMC character keys, `pressurePoint`/`genreSpec`/`styleProfile`, `ext.novelWriter` keys survive (moved here from the 2.0 folder) |
+| `requestlog-object.json` | Pass | `requestLog` as the NovelWriter object shape |
+| `requestlog-array-bookeditor.json` | Pass | `requestLog` as an array of `{prompt, response, usage}` entries, modeled on `BookEditor/book_data.json` (first 3 entries, text trimmed) |
+
+The #181 smoke injects the key-hygiene canary in memory; no fixture file contains it.
