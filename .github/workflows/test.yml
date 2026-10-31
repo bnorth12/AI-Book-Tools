@@ -79,6 +79,10 @@ jobs:
         timeout-minutes: 5
         run: npm run test:smoke:nw-story-core-21
 
+      - name: Story Core 2.0 typed legacy novelData smoke (#181)
+        timeout-minutes: 5
+        run: npm run test:smoke:nw-story-core-181
+
       - name: NovelWriter autosave + shared isSecretField smoke
         timeout-minutes: 5
         run: npm run test:smoke:nw-autosave
