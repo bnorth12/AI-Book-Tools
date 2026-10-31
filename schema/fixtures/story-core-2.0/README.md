@@ -14,7 +14,6 @@
 | `credential-url-userinfo.json` | Fail | Userinfo is forbidden under an arbitrary `link` property | M8: remove userinfo URL check |
 | `credential-url-query-token.json` | Fail | Query credentials are forbidden under an arbitrary `sourceUrl` property | M9: remove query-parameter URL check |
 | `credential-url-pass.json` | Pass | Ordinary links, bare `key`, and `tokens` query parameters are preserved | M12: over-block `key`/`tokens` |
-| `ext-novelwriter-roundtrip.json` | Pass | #181: typed 1.x legacy fields, GMC character keys, `pressurePoint`/`genreSpec`/`styleProfile`, and `ext.novelWriter` (blueprintCast, subplotPressure, builtFrom, auditedTextHash) survive | R1–R6 in `scripts/_smoke_nw_story_core_181.mjs` |
 | `credential-url-query-secret.json` | Fail | Empty/valueless secret queries are rejected at wrapper and extension-array depth | M13: omit substring and `access_key` checks; M17: require `=` |
 
 The export fixtures are synthetic, unstripped attempts. A conforming exporter
