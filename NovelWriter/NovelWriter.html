@@ -2077,7 +2077,12 @@ let activeAICallCount = 0;
 			title: ['title', 'Title', 'bookTitle'],
 			genre: ['genre', 'Genre'],
 			authors: ['authors', 'authorList', 'AuthorList'],
-			improvements: ['improvements', 'suggestions', 'bookImprovements']
+			improvements: ['improvements', 'suggestions', 'bookImprovements'],
+			// #183 GMC-1a (PLAN-v3.0 §2a): exact-match aliases for the Want/Obstacle/Flaw/Stakes fields; first in list order wins.
+			goal: ['goal', 'want', 'Want', 'motivation'],
+			flaw: ['flaw', 'fear', 'flawOrFear'],
+			obstacle: ['obstacle', 'Obstacle'],
+			stakes: ['stakes', 'Stakes']
 		};
 
 		/** Stage progression: early = soft/optional; later = fail-closed required. */
@@ -2274,7 +2279,7 @@ let activeAICallCount = 0;
 		var NW_S1_SCHEMA_VERSION = 1;
 		var nwMigrateInProgress = false;
 		var nwOpaqueRngCurrent = null;
-		var NW_S1_KEYS = ['storyWorld', 'subplotsMeta', 'chapterFlags', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion'];
+		var NW_S1_KEYS = ['storyWorld', 'subplotsMeta', 'chapterFlags', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion', 'pressurePoint'];
 		var NW_S1_KEY_TYPES = {
 			storyWorld: 'object',
 			subplotsMeta: 'array',
@@ -2286,11 +2291,12 @@ let activeAICallCount = 0;
 			chapterThemeTags: 'array',
 			chapterScenes: 'array',
 			chapterIds: 'array',
-			nwSchemaVersion: 'number'
+			nwSchemaVersion: 'number',
+			pressurePoint: 'object'
 		};
 		var NW_S1_WHOLE_REPLACE = { genreProfiles: 1, structureTemplate: 1, immersionWeight: 1, arc: 1, subplots: 1, role: 1, setupRefs: 1 };
 		var NW_S1_LOCKED_ARRAYS = { concepts: 'id', rules: 'id', locations: 'id', systems: 'id', themes: 'id' };
-		var NW_S1_CHAR_KNOWN = ['name', 'backstory', 'arc', 'role', 'goal', 'flaw', 'notes', 'obligations', 'id', 'voice', 'relationships', 'explainerFor', 'knows'];
+		var NW_S1_CHAR_KNOWN = ['name', 'backstory', 'arc', 'role', 'goal', 'flaw', 'notes', 'obligations', 'id', 'voice', 'relationships', 'explainerFor', 'knows', 'obstacle', 'stakes']; // obstacle/stakes: documentation only (warn-only, never a filter)
 		var NW_S1_SCENE_MARKER_RE = /\[\[\s*scene\b|<<+\s*scene\b|<!--\s*scene\b/i;
 
 		function nwOwnerLocked() {
@@ -2535,11 +2541,113 @@ let activeAICallCount = 0;
 				if (Array.isArray(obligations)) out.obligations = obligations;
 				else out.obligations = obligations;
 			}
+			// #183 GMC-1a: Want/Obstacle/Flaw/Stakes are never trimmed (G-T7); an alias fills the canonical key only when it is absent.
+			var gmcFields = ['goal', 'obstacle', 'flaw', 'stakes'];
+			gmcFields.forEach(function (k) {
+				if (nwHasOwn(raw, k)) return;
+				var v = pickAliased(raw, k);
+				if (v != null && typeof v !== 'object') out[k] = String(v);
+			});
 			var name = String(out.name || '').trim();
 			var backstory = String(out.backstory || '').trim();
 			var arc = String(out.arc || '').trim();
-			if (!name && !backstory && !arc) return null;
+			if (!name && !backstory && !arc) {
+				// R-GMCONLY: keep a character that carries an id plus at least one non-empty GMC field.
+				var gmcOnly = out.id != null && String(out.id) !== '' && gmcFields.some(function (k) { return typeof out[k] === 'string' && out[k].length > 0; });
+				if (!gmcOnly) return null;
+			}
 			return out;
+		}
+
+		// ---- #183 GMC-1a storage helpers (PLAN-v3.0 §2, §5a). No prompt changes. ----
+		// Caps: 1024 code points (PLAN-v3.0 §2); fields: goal, obstacle, flaw, stakes.
+		/** Code-point cap for GMC free text: {ok, value, codePoints}. Refuses (never truncates) over the cap. */
+		function nwGmcClampField(str) {
+			if (str == null) return { ok: true, value: '', codePoints: 0 };
+			if (typeof str !== 'string') return { ok: false, value: str, codePoints: 0, reason: 'wrong type' };
+			var n = 0;
+			for (var it = str[Symbol.iterator](), r = it.next(); !r.done; r = it.next()) n++;
+			return n <= 1024 ? { ok: true, value: str, codePoints: n } : { ok: false, value: str, codePoints: n, reason: 'too long' };
+		}
+		/** Owner write for characters[].goal/obstacle/flaw/stakes. Writes only keys in the patch; '' is stored as ''. */
+		function nwCharacterGmcUpdate(id, patch, origin, target) {
+			origin = origin || 'user';
+			target = target || novelData;
+			if (typeof nwOwnerLocked === 'function' ? nwOwnerLocked() : (typeof nwBatchIsLocked === 'function' && nwBatchIsLocked())) return { ok: false, reason: 'locked' };
+			if (!target || !Array.isArray(target.characters)) return { ok: false, reason: 'no-characters' };
+			if (!patch || typeof patch !== 'object') return { ok: false, reason: 'bad-patch' };
+			var idx = target.characters.findIndex(function (c) { return c && c.id != null && c.id === id; });
+			if (idx < 0) return { ok: false, reason: 'missing-character' };
+			var keys = Object.keys(patch).filter(function (k) { return ['goal', 'obstacle', 'flaw', 'stakes'].indexOf(k) >= 0; });
+			if (keys.length !== Object.keys(patch).length) return { ok: false, reason: 'unknown-field' };
+			for (var i = 0; i < keys.length; i++) {
+				var c = nwGmcClampField(patch[keys[i]]);
+				if (!c.ok) return { ok: false, reason: c.reason, field: keys[i] };
+			}
+			var ch = Object.assign({}, target.characters[idx]);
+			keys.forEach(function (k) { ch[k] = patch[k] == null ? '' : patch[k]; });
+			target.characters[idx] = ch;
+			return { ok: true };
+		}
+		/** Owner write for top-level pressurePoint {text, backstoryRoot, protagonistId, source}; text/backstoryRoot capped. */
+		function nwPressurePointUpdate(patch, origin, target) {
+			origin = origin || 'user';
+			target = target || novelData;
+			if (typeof nwOwnerLocked === 'function' ? nwOwnerLocked() : (typeof nwBatchIsLocked === 'function' && nwBatchIsLocked())) return { ok: false, reason: 'locked' };
+			if (!patch || typeof patch !== 'object') return { ok: false, reason: 'bad-patch' };
+			var allowed = ['text', 'backstoryRoot', 'protagonistId', 'source'];
+			var keys = Object.keys(patch);
+			for (var i = 0; i < keys.length; i++) {
+				if (allowed.indexOf(keys[i]) < 0) return { ok: false, reason: 'unknown-field', field: keys[i] };
+				if (keys[i] === 'text' || keys[i] === 'backstoryRoot') { var c = nwGmcClampField(patch[keys[i]]); if (!c.ok) return { ok: false, reason: c.reason, field: keys[i] }; }
+			}
+			var pp = (target.pressurePoint && typeof target.pressurePoint === 'object' && !Array.isArray(target.pressurePoint)) ? Object.assign({}, target.pressurePoint) : {};
+			keys.forEach(function (k) { pp[k] = patch[k] == null ? '' : patch[k]; });
+			if (!nwHasOwn(patch, 'source') && !pp.source) pp.source = origin === 'ai' ? 'ai' : (origin === 'import' ? 'import' : 'user');
+			target.pressurePoint = pp;
+			return { ok: true };
+		}
+		/** Owner write for subplotsMeta[index].echoes {part, mode, characterIds[], note}; note capped; index-aligned with subplots[]. */
+		function nwSubplotEchoesUpdate(index, echoes, origin, target) {
+			target = target || novelData;
+			if (typeof nwOwnerLocked === 'function' ? nwOwnerLocked() : (typeof nwBatchIsLocked === 'function' && nwBatchIsLocked())) return { ok: false, reason: 'locked' };
+			var subs = Array.isArray(target.subplots) ? target.subplots : [];
+			if (!(index >= 0 && index < subs.length)) return { ok: false, reason: 'bad-index' };
+			if (echoes != null && (typeof echoes !== 'object' || Array.isArray(echoes))) return { ok: false, reason: 'wrong type' };
+			if (echoes) {
+				if (echoes.part != null && ['want', 'obstacle', 'flaw', 'stakes'].indexOf(echoes.part) < 0) return { ok: false, reason: 'bad-part' };
+				if (echoes.mode != null && ['echoes', 'complicates'].indexOf(echoes.mode) < 0) return { ok: false, reason: 'bad-mode' };
+				if (echoes.characterIds != null && !Array.isArray(echoes.characterIds)) return { ok: false, reason: 'wrong type' };
+				var c = nwGmcClampField(echoes.note); if (!c.ok) return { ok: false, reason: c.reason, field: 'note' };
+			}
+			if (!Array.isArray(target.subplotsMeta)) target.subplotsMeta = [];
+			while (target.subplotsMeta.length < subs.length) target.subplotsMeta.push(null);
+			var meta = Object.assign({}, target.subplotsMeta[index] || {});
+			if (echoes) meta.echoes = Object.assign({}, echoes); else delete meta.echoes;
+			target.subplotsMeta[index] = meta;
+			return { ok: true };
+		}
+		/** Keep subplotsMeta index-aligned with subplots[] on delete ({op:'delete', index}) or reorder ({op:'reorder', order:[oldIndex...]}). */
+		function nwSubplotMetaRealign(nd, opts) {
+			if (!nd || !opts || !Array.isArray(nd.subplotsMeta)) return { ok: true, changed: false };
+			var meta = nd.subplotsMeta;
+			if (opts.op === 'delete') {
+				var i = opts.index;
+				if (!(i >= 0)) return { ok: false, reason: 'bad-index' };
+				if (i < meta.length) meta.splice(i, 1);
+				return { ok: true, changed: true };
+			}
+			if (opts.op === 'reorder') {
+				var order = opts.order;
+				if (!Array.isArray(order)) return { ok: false, reason: 'bad-order' };
+				var seen = {};
+				for (var k = 0; k < order.length; k++) { if (!(order[k] >= 0) || seen[order[k]]) return { ok: false, reason: 'bad-order' }; seen[order[k]] = 1; }
+				var copy = meta.slice();
+				nd.subplotsMeta = order.map(function (o) { return o < copy.length ? copy[o] : null; });
+				while (nd.subplotsMeta.length && nd.subplotsMeta[nd.subplotsMeta.length - 1] == null) nd.subplotsMeta.pop();
+				return { ok: true, changed: true };
+			}
+			return { ok: false, reason: 'bad-op' };
 		}
 
 		function nwCopySubplotMetaFromRaw(nd, raw, i) {
@@ -3276,8 +3384,17 @@ let activeAICallCount = 0;
 		function nwCollectCharactersFromDom() {
 			var charList = document.getElementById('characterList');
 			if (!charList) return Array.isArray(novelData.characters) ? novelData.characters.slice() : [];
-			return Array.from(charList.getElementsByClassName('character')).map(function (c, i) {
-				var existing = (novelData.characters || [])[i] || {};
+			var nwPrevChars = Array.isArray(novelData.characters) ? novelData.characters : [];
+			var nwCards = Array.from(charList.getElementsByClassName('character'));
+			var nwCardId = function (c) { var v = c && c.getAttribute ? c.getAttribute('data-char-id') : (c && c.dataset ? c.dataset.charId : null); return v == null || v === '' ? null : String(v); };
+			// #183 GMC-1a: merge by id when the cards carry ids; fall back to index only when ids are absent (R-MIDCARD, R-DUPNAME).
+			var nwById = nwCards.some(function (c) { return nwCardId(c) != null; });
+			return nwCards.map(function (c, i) {
+				var existing;
+				if (nwById) {
+					var cid = nwCardId(c);
+					existing = (cid != null && nwPrevChars.find(function (p) { return p && p.id != null && String(p.id) === cid; })) || {};
+				} else existing = nwPrevChars[i] || {};
 				var domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 				var domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 				var domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
@@ -3308,6 +3425,11 @@ let activeAICallCount = 0;
 		window.nwSetOpaqueRng = nwSetOpaqueRng;
 		window.nwStoryWorldUpdate = nwStoryWorldUpdate;
 		window.nwCharacterKnowsUpdate = nwCharacterKnowsUpdate;
+		window.nwGmcClampField = nwGmcClampField;
+		window.nwCharacterGmcUpdate = nwCharacterGmcUpdate;
+		window.nwPressurePointUpdate = nwPressurePointUpdate;
+		window.nwSubplotEchoesUpdate = nwSubplotEchoesUpdate;
+		window.nwSubplotMetaRealign = nwSubplotMetaRealign;
 		window.nwChapterThemeTagsUpdate = nwChapterThemeTagsUpdate;
 		window.nwRequiredFactsUpsert = nwRequiredFactsUpsert;
 		window.nwRequiredFactsFromLegacy = nwRequiredFactsFromLegacy;
@@ -11733,7 +11855,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		    if (typeof nwApplyS1KeyPassthrough === 'function') {
 		        nwApplyS1KeyPassthrough(mergedNovelData, normalizedNovelData);
 		    } else {
-		        ['storyWorld', 'subplotsMeta', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion'].forEach(function (key) {
+		        ['storyWorld', 'subplotsMeta', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion', 'pressurePoint'].forEach(function (key) {
 		            if (!Object.prototype.hasOwnProperty.call(normalizedNovelData, key)) delete mergedNovelData[key];
 		        });
 		    }
@@ -16268,6 +16390,7 @@ function isSecretField(k) { const n = normalizeName(k);
 				div.querySelector('.charBackstory').value = (char && char.backstory) || '';
 				div.querySelector('.charArc').value = (char && char.arc) || '';
 				if (char && char.role != null) div.dataset.role = String(char.role);
+				if (char && char.id != null && char.id !== '') div.setAttribute('data-char-id', String(char.id));
 				charList.appendChild(div);
 			});
 			if (typeof updateCharacterCounter === 'function') updateCharacterCounter();
