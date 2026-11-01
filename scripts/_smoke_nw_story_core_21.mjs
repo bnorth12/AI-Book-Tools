@@ -65,6 +65,14 @@ test('SC21-00b story-core-2.1.json matches its pin (sha256 at nw/i181 f389bc6)',
   assert.equal(createHash('sha256').update(fs.readFileSync(S21_PATH)).digest('hex'), S21_SHA256);
 });
 
+// Nonfiction contract: the shipped HBF 2.0 core-only fixture validates against 2.1 unedited (HBF_FIXTURE overrides for red-first only).
+const HBF_FIXTURE = process.env.SC21_HBF_FIXTURE || path.join(F20, 'hbf-core-only.json');
+test('SC21-00c story-core-2.0/hbf-core-only.json validates against 2.1 with no edits', () => {
+  const v = compile(load21());
+  const doc = readJson(HBF_FIXTURE);
+  assert.ok(v(doc), JSON.stringify(errs(v)));
+});
+
 test('SC21-01 2.1 meta-validates and compiles under Ajv2020 strict; $id/title/schemaVersion bumped', () => {
   const s = load21();
   compile(s);
