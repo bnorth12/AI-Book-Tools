@@ -11508,15 +11508,24 @@ function isSecretField(k) { const n = normalizeName(k);
 		    const NW_STORY_CORE_VERSION = '2.1';
 		    const NW_IMPORT_SCHEMA_VERSIONS = ['1.0', '2.0', '2.1'];
 		    // #181 key hygiene for requestLog (object from NovelWriter, array from BookEditor exports).
-		    // Runs over property NAMES and string VALUES after an NFKD fold: combining marks, ZWSP/ZWNJ/ZWJ/WJ/SHY/BOM
-		    // and full-width forms are folded away and case is ignored before matching.
+		    // Runs over property NAMES and string VALUES after a fold: every Default_Ignorable code point (ZWSP/ZWNJ/ZWJ/WJ/SHY/BOM,
+		    // bidi isolates and overrides, ALM, U+3164, tag characters, variation selectors ...) is stripped before AND after NFKD
+		    // (NFKD can emit one, e.g. U+3164 -> U+1160), full-width forms fold, combining marks drop, case is ignored.
+		    // B2: shared with nwFoldKeyText so the two folds cannot drift. The explicit bidi/ALM class is belt-and-braces;
+		    // Default_Ignorable already covers U+202A-202E, U+2066-2069 and U+061C.
+		    function nwStripIgnorables(v) {
+		        return String(v).replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/[\u061C\u202A-\u202E\u2066-\u2069]/g, '');
+		    }
 		    function nwFoldForRedaction(v) {
-		        return String(v).normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\u00AD\u180E\u200B-\u200F\u2060-\u2064\uFEFF]/g, '').toLowerCase();
+		        let s = nwStripIgnorables(v);
+		        try { s = s.normalize('NFKD'); } catch (_) { /* no normalize */ }
+		        return nwStripIgnorables(s.replace(/\p{M}/gu, '')).toLowerCase();
 		    }
 		    const NW_RL_FORBIDDEN_NAMES = ['authorization', 'proxyauthorization', 'apikey', 'xapikey', 'headers', 'cookie', 'setcookie'];
-		    const NW_RL_SECRET_VALUE = /(?:\bbearer\s+\S|\bauthorization\s*[:=]|\bapi\s*[-_]?\s*key\s*[:=]|\bxai-[a-z0-9]{6,}|\bsk-[a-z0-9]{12,})/;
+		    const NW_RL_SECRET_VALUE = /(?:\bbearer\s+\S|\bauthorization\s*[:=]|\bapi\s*[-_]?\s*key\s*[:=]|\bxai-[a-z0-9]{6,}|\bsk-(?:[a-z0-9]+-){0,3}[a-z0-9]{12,})/;
 		    // Names get no word boundary: a prefixed name such as 'p' + key must still drop.
-		    const NW_RL_NAME_KEY_SHAPE = /(?:xai-[a-z0-9]{6,}|sk-[a-z0-9]{12,})/;
+		    // F6: sk-proj- / sk-ant-api03- style keys: up to 3 hyphen-ended segments; each segment ends at '-', so no overlap (ReDoS-safe).
+		    const NW_RL_NAME_KEY_SHAPE = /(?:xai-[a-z0-9]{6,}|sk-(?:[a-z0-9]+-){0,3}[a-z0-9]{12,})/;
 		    function nwRequestLogNameIsSecret(name) {
 		        const f = nwFoldForRedaction(name).replace(/[-_\s.]/g, '');
 		        // #181 B1: names are folded exactly like values and also tested against the value regex (key used as a name).
@@ -11525,7 +11534,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		    // #181 final guard (modeled on M-STAB WP1 autosave): fold the whole serialized payload and fail closed on a
 		    // key-shaped match. Narrower than NW_RL_SECRET_VALUE on purpose: prose such as "bearer of" or "api key:" must not
 		    // block a manuscript export; only key-shaped tokens do.
-		    const NW_SERIALIZED_KEY_SHAPE = /(?:xai-[a-z0-9]{6,}|\bsk-[a-z0-9]{12,}|\bbearer\s+[a-z0-9._~+\/-]{16,})/;
+		    const NW_SERIALIZED_KEY_SHAPE = /(?:xai-[a-z0-9]{6,}|\bsk-(?:[a-z0-9]+-){0,3}[a-z0-9]{12,}|\bbearer\s+[a-z0-9._~+\/-]{16,})/;
 		    function nwAssertNoKeyInSerialized(text, where) {
 		        if (NW_SERIALIZED_KEY_SHAPE.test(nwFoldForRedaction(text))) throw new Error((where || 'session') + ' payload rejected: key-shaped text found');
 		    }
@@ -11934,6 +11943,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		            console.error('Failed to import session:', error);
 		            if (error instanceof SyntaxError) {
 		                alert('Failed to import session: Invalid JSON file');
+		            } else if (error.message && error.message.includes('payload rejected')) {
+		                // F4: the fail-closed guard refused the file before anything was applied.
+		                alert('Import refused: the file contains key-shaped text. Nothing was loaded.');
 		            } else if (error.message && error.message.includes('Unsupported session format')) {
 		                alert(`Failed to import session: ${error.message}`);
 		            } else {
@@ -14728,7 +14740,7 @@ function isSecretField(k) { const n = normalizeName(k);
         /** FIX7/FIX8/FIX9: comparison form for live-key matching - strip default-ignorables (ZWSP, SHY, WJ, ...), NFKD (full-width,
          *  long-s, Kelvin, and decomposes accented letters), lower case, then strip combining marks (after lower case:
          *  'İ'.toLowerCase() yields i + U+0307; NFKD splits U+00E9 into e + U+0301, which NFKC would have recomposed). */
-        function nwFoldKeyText(s) { s = String(s).replace(/\p{Default_Ignorable_Code_Point}/gu, ''); try { s = s.normalize('NFKD'); } catch (_) { /* no normalize */ } return s.toLowerCase().replace(/\p{M}/gu, ''); }
+        function nwFoldKeyText(s) { s = nwStripIgnorables(s); /* B2: shared helper, same DI strip as before */ try { s = s.normalize('NFKD'); } catch (_) { /* no normalize */ } return s.toLowerCase().replace(/\p{M}/gu, ''); }
         function nwBatchLiveKeys() {
             var out = [];
             try { var el = document.getElementById('apiKey'); if (el && typeof el.value === 'string') out.push(el.value.trim()); } catch (_) { /* no DOM */ }

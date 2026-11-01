@@ -149,6 +149,9 @@ const REAL_1X = [
   'NovelWriter/fixtures/nw-s1/session.json',
   ...(process.env.NW_181_EXTRA_EXPORTS || '').split(':').filter(Boolean)
 ];
+// F1: optional rows say SKIP out loud instead of silently shrinking the count.
+if (!process.env.NW_181_EXTRA_EXPORTS) console.log('SKIP optional: NW_181_EXTRA_EXPORTS not set; no extra real 1.x exports validated');
+for (const f of (process.env.NW_181_EXTRA_EXPORTS || '').split(':').filter(Boolean)) if (!fs.existsSync(f)) console.log(`SKIP optional: NW_181_EXTRA_EXPORTS file missing: ${f}`);
 for (const file of REAL_1X) {
   const raw = fs.readFileSync(path.isAbsolute(file) ? file : path.join(ROOT, file), 'utf8');
   const v1 = JSON.parse(raw);
@@ -171,17 +174,20 @@ const HTML_PATH = path.resolve(process.env.NW_HTML_PATH || path.join(ROOT, 'Nove
 // Dummy canary: mixed case + U+200B inside. Never a real key. Reported by last 4 only.
 const CANARY = 'xAi-Nw181CaNaRy\u200BqT7pZ' + 'k9Wd';
 const LAST4 = CANARY.slice(-4);
-const foldN = (s) => String(s).normalize('NFKD').replace(/\p{M}/gu, '').replace(/[\u00AD\u180E\u200B-\u200F\u2060-\u2064\uFEFF]/g, '').toLowerCase();
-const FORMS = { raw: (s) => s, stripped: (s) => String(s).replace(/[\u00AD\u180E\u200B-\u200F\u2060-\u2064\uFEFF]/g, ''), folded: foldN };
+// B2: the detector strips every Default_Ignorable code point (plus bidi/ALM explicitly), before and after NFKD.
+const stripDI = (s) => String(s).replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/[\u061C\u202A-\u202E\u2066-\u2069]/g, '');
+const foldN = (s) => stripDI(stripDI(s).normalize('NFKD').replace(/\p{M}/gu, '')).toLowerCase();
+const FORMS = { raw: (s) => s, stripped: stripDI, folded: foldN };
 const leaks = (text) => Object.entries(FORMS).filter(([, f]) => f(text).includes(f(CANARY))).map(([n]) => n);
 
 const consoleText = [];
+const dialogs = [];
 const browser = await chromium.launch({ headless: true });
 async function openPage() {
   const page = await browser.newPage();
   page.on('console', (m) => consoleText.push(m.text()));
   page.on('pageerror', (e) => consoleText.push(String(e && e.message || e)));
-  page.on('dialog', (d) => d.dismiss().catch(() => {}));
+  page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
   await page.route('**/*', (route) => (/^https?:/i.test(route.request().url()) ? route.abort('blockedbyclient') : route.continue()));
   await page.goto(pathToFileURL(HTML_PATH).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => typeof importSession === 'function' && typeof exportSession === 'function', null, { timeout: 30000 });
@@ -309,6 +315,11 @@ for (const f of ['requestlog-object.json', 'requestlog-array-bookeditor.json']) 
   const r = await page.evaluate(async (t) => ({ imp: await window.__nwImport(t), nd: JSON.stringify(novelData) }), JSON.stringify(doc));
   row(`guard import ...${IMP.slice(-4)}: importSession fails closed`, !r.imp.ok, JSON.stringify(r.imp));
   row(`guard import ...${IMP.slice(-4)}: probe not applied to memory`, fold(r.nd).indexOf(fold(IMP)) < 0);
+  // F4: the user sees a real refusal, not 'imported with minor issues'.
+  const d0 = dialogs.length;
+  await page.evaluate(async (t) => { await window.__nwImport(t); await new Promise((res) => setTimeout(res, 300)); }, JSON.stringify(doc));
+  const msgs = dialogs.slice(d0).join(' | ');
+  row(`guard import ...${IMP.slice(-4)}: F4 alert says import refused, nothing loaded (not 'minor issues')`, /refused/i.test(msgs) && /nothing was loaded/i.test(msgs) && !/minor issues/i.test(msgs), msgs);
 }
 // Fiction: the real 10/31 fncheck project.json (a 1.0 envelope) goes through real importSession unedited; its
 // novelData validates against 2.1 with zero import warnings. The whole file is NOT a 2.1 document (see fix note).
@@ -324,7 +335,83 @@ for (const f of ['requestlog-object.json', 'requestlog-array-bookeditor.json']) 
     const ok = validate({ schemaVersion: '2.1', coreVersion: '2.1', sourceTool: v1.sourceTool, sourceVersion: v1.sourceVersion, exportedAt: v1.exportedAt, workType: 'fiction', novelData: v1.novelData });
     row('fncheck 10/31 novelData validates against 2.1 unedited', ok, ok ? '' : errs());
     row('fncheck 10/31 whole file is NOT a 2.1 document (1.0 envelope; compatibility path)', !validate(v1));
-  } else row('fncheck 10/31 project.json present', false, FN);
+  } else console.log(`SKIP optional: fncheck 10/31 fixture missing (${FN}); 4 fncheck rows not run`);
+}
+// B2 (Reviewer NO-GO at c8eca488): bidi isolates/overrides, ALM, U+3164, tag characters and EVERY other
+// Default_Ignorable code point must fold away in the name check, the value check and the fail-closed guard.
+{
+  const B2 = (c) => `xAi-${c}B2bIdI${c}CaNaRyq` + 'h4Ns';
+  const B2F = 'xai-b2bidicanaryqh4ns';
+  const leakB2 = (t) => foldN(t || '').includes(B2F);
+  const NAMED = [['LRI U+2066', '\u2066'], ['RLO U+202E', '\u202E'], ['ALM U+061C', '\u061C'], ['HANGUL FILLER U+3164', '\u3164'], ['TAG U+E0001', '\u{E0001}']];
+  for (const [lbl, c] of NAMED) {
+    const shapes = lbl.startsWith('LRI') || lbl.startsWith('RLO') || lbl.startsWith('ALM') ? ['object', 'array'] : ['object'];
+    for (const shape of shapes) {
+      const doc = readJson(`${F21}/${shape === 'object' ? 'requestlog-object.json' : 'requestlog-array-bookeditor.json'}`);
+      const ent = shape === 'object' ? doc.novelData.requestLog : doc.novelData.requestLog[0];
+      ent[B2(c)] = 'name';
+      if (lbl.startsWith('HANGUL') || lbl.startsWith('TAG')) ent.b2note = B2(c);
+      const r = await roundTrip(doc);
+      row(`B2 ...h4Ns: ${lbl} ${shape}-name imports`, r.imp.ok, JSON.stringify(r.imp));
+      row(`B2 ...h4Ns: ${lbl} ${shape}-name not in memory`, !leakB2(r.rl));
+      row(`B2 ...h4Ns: ${lbl} ${shape}-name not in export`, r.out && !leakB2(r.out));
+    }
+  }
+  { // value row (RLO inside a value), object shape
+    const doc = readJson(`${F21}/requestlog-object.json`); doc.novelData.requestLog.b2value = 'note ' + B2('\u202E');
+    const r = await roundTrip(doc);
+    row('B2 ...h4Ns: RLO value not in memory', r.imp.ok && !leakB2(r.rl));
+    row('B2 ...h4Ns: RLO value not in export', r.out && !leakB2(r.out));
+  }
+  // guard rows: the serialized guard must throw on export and fail closed on import for LRI/RLO/ALM.
+  for (const [lbl, c] of NAMED.slice(0, 3)) {
+    const e = await page.evaluate((k) => {
+      novelData.nwGuardProbe = 'note ' + k; window.__x.last = null;
+      let threw = false; try { exportSession(); } catch (err) { threw = /payload rejected/.test(String(err && err.message)); }
+      const wrote = !!window.__x.last; delete novelData.nwGuardProbe; return { threw, wrote };
+    }, B2(c));
+    row(`B2 guard ...h4Ns: ${lbl} export throws, no file`, e.threw && !e.wrote, JSON.stringify(e));
+    const doc = structuredClone(base); doc.novelData.nwGuardProbe = 'note ' + B2(c);
+    const r = await page.evaluate(async (t) => ({ imp: await window.__nwImport(t), nd: JSON.stringify(novelData) }), JSON.stringify(doc));
+    row(`B2 guard ...h4Ns: ${lbl} import fails closed, probe not in memory`, !r.imp.ok && !leakB2(r.nd), JSON.stringify(r.imp));
+  }
+  // F6: sk-proj- / sk-ant-api03- style values (dummy canaries, last 4 only) and a ReDoS timing row.
+  for (const [lbl, key] of [['sk-proj-', 'sk-proj-' + 'Zq7wB2nVx9LmKp' + 'Pj4c'], ['sk-ant-api03-', 'sk-ant-api03-' + 'Rt5yU8iOp2AsDf' + 'Gh6n']]) {
+    const doc = readJson(`${F21}/requestlog-object.json`); doc.novelData.requestLog.f6value = 'note ' + key; doc.novelData.requestLog[key] = 'name';
+    const r = await roundTrip(doc);
+    const lk = (t) => foldN(t || '').includes(foldN(key));
+    row(`F6 ...${key.slice(-4)}: ${lbl} name+value not in memory`, r.imp.ok && !lk(r.rl));
+    row(`F6 ...${key.slice(-4)}: ${lbl} name+value not in export`, r.out && !lk(r.out));
+  }
+  const tms = await page.evaluate(() => { const t0 = performance.now(); const evil = 'sk-' + 'a-'.repeat(50000) + '!'; NW_RL_SECRET_VALUE.test(evil); nwRequestLogNameIsSecret(evil); try { nwAssertNoKeyInSerialized(evil, 'export'); } catch (_) {} return performance.now() - t0; });
+  row('F6: sk- regexes linear on a 100k-char hostile input (< 500 ms)', tms < 500, `${Math.round(tms)} ms`);
+  // Exhaustive: code point list generated at runtime from the Unicode property (never hand-typed); only the count is logged.
+  const DI = [];
+  for (let cp = 0; cp <= 0x10FFFF; cp++) { if (cp >= 0xD800 && cp <= 0xDFFF) continue; if (/\p{Default_Ignorable_Code_Point}/u.test(String.fromCodePoint(cp))) DI.push(cp); }
+  console.log(`B2 exhaustive: ${DI.length} Default_Ignorable code points generated from the Unicode property`);
+  const unit = await page.evaluate((cps) => {
+    const k = (c) => `xAi-${c}B2bIdI${c}CaNaRyq` + 'h4Ns';
+    let name = 0, value = 0, guard = 0;
+    for (const cp of cps) {
+      const c = String.fromCodePoint(cp);
+      if (nwRequestLogNameIsSecret(k(c))) name++;
+      if (NW_RL_SECRET_VALUE.test(nwFoldForRedaction('note ' + k(c)))) value++;
+      try { nwAssertNoKeyInSerialized(JSON.stringify({ requestLog: { n: 'note ' + k(c) } }), 'export'); } catch (_) { guard++; }
+    }
+    return { name, value, guard };
+  }, DI);
+  row(`B2 exhaustive ...h4Ns: name check drops all ${DI.length}`, unit.name === DI.length, `${unit.name}/${DI.length}`);
+  row(`B2 exhaustive ...h4Ns: value check redacts all ${DI.length}`, unit.value === DI.length, `${unit.value}/${DI.length}`);
+  row(`B2 exhaustive ...h4Ns: export guard throws on all ${DI.length}`, unit.guard === DI.length, `${unit.guard}/${DI.length}`);
+  for (const shape of ['object', 'array']) {
+    const doc = readJson(`${F21}/${shape === 'object' ? 'requestlog-object.json' : 'requestlog-array-bookeditor.json'}`);
+    const ent = shape === 'object' ? doc.novelData.requestLog : doc.novelData.requestLog[0];
+    DI.forEach((cp, i) => { const c = String.fromCodePoint(cp); ent[B2(c)] = 'n'; ent[`b2v${i}`] = 'note ' + B2(c); });
+    const r = await roundTrip(doc);
+    row(`B2 exhaustive ...h4Ns: ${shape} shape (${DI.length} names + values) imports`, r.imp.ok, JSON.stringify(r.imp));
+    row(`B2 exhaustive ...h4Ns: ${shape} shape none in memory`, !leakB2(r.rl));
+    row(`B2 exhaustive ...h4Ns: ${shape} shape none in export`, r.out && !leakB2(r.out));
+  }
 }
 await browser.close();
 finish();
