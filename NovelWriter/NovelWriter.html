@@ -1982,16 +1982,16 @@ let activeAICallCount = 0;
 			};
 			const dig = (s, n) => (typeof digestText === 'function' ? digestText(s || '', n) : clip(s, n));
 			switch (binder) {
-				case 'genre': return nd.genre || '';
+				case 'genre': return nwPromptRedact(nwStoredString(nd.genre));
 				case 'title': return nd.title || '';
-				case 'authorStyle': return nd.authorStyle || '';
+				case 'authorStyle': return nwStoredString(nd.authorStyle).trim() ? nwAuthorTraitText() : '';
 				case 'numChapters': return nd.numChapters || (nd.chapterOutlines || []).length || '';
 				case 'chapterNum': return ch;
 				case 'bookTypeHint': return ctx.bookTypeHint || nd.bookType || '';
 				case 'storyArcDigest': return dig(nd.storyArc || '', max);
 				case 'plotDigest': return dig(nd.generalPlot || nd.plotOutline || '', max);
 				case 'settingDigest': return dig(nd.setting || '', max);
-				case 'styleGuideDigest': return dig(nd.styleGuide || '', max);
+				case 'styleGuideDigest': return nwPromptRedact(dig(nd.styleGuide || '', max));
 				case 'authorsDigest': return dig(JSON.stringify(nd.authors || nd.selectedAuthors || []), max);
 				case 'worldBibleDigest':
 					return (typeof digestWorldBible === 'function'
@@ -2397,10 +2397,44 @@ let activeAICallCount = 0;
 			for (var i = 0; i < ks.length; i++) { if (defaultAuthors[ks[i]] === author) return ks[i]; }
 			throw new Error('nwAuthorOptionValue: author not in defaultAuthors');
 		}
-		// Stored strings round-trip verbatim; a non-string scalar becomes its string form, null/undefined -> '' (schema: genre/authorStyle are strings).
+		// Stored strings round-trip verbatim; any non-string (number, boolean, array, object, null, undefined) -> '' (schema: genre/authorStyle are strings).
 		function nwStoredString(v) {
 			// GMC-1b follow-up: any non-string (number, boolean, array, object, null) loads as ''.
 			return typeof v === 'string' ? v : '';
+		}
+		// GMC-2 F2: prompt-path redaction. Folds with the #181 nwFoldKeyText (shared fold untouched), compares against the live
+		// keys (nwBatchLiveKeys) both as-is and whitespace-stripped (prompt path only), and on a match replaces the WHOLE value with
+		// '[redacted]'. Returns a copy for the outgoing prompt; stored novelData fields are never written.
+		function nwPromptRedact(text) {
+			if (typeof text !== 'string' || !text) return text;
+			var keys = (typeof nwBatchLiveKeys === 'function') ? nwBatchLiveKeys() : [];
+			if (!keys.length || typeof nwFoldKeyText !== 'function') return text;
+			var ft = nwFoldKeyText(text), fj = ft.replace(/\s+/g, '');
+			for (var i = 0; i < keys.length; i++) {
+				var fk = nwFoldKeyText(keys[i]), fkj = fk.replace(/\s+/g, '');
+				if (fkj.length < 4) continue;
+				if (ft.indexOf(fk) >= 0 || fj.indexOf(fkj) >= 0) return '[redacted]';
+			}
+			return text;
+		}
+		/** GMC-2: novelData string field for a prompt (redacted copy); non-strings keep their old template form. */
+		function nwPG(name) { var v = novelData[name]; return typeof v === 'string' ? nwPromptRedact(v) : v; }
+		/** GMC-2 F4: "a <genre>" without the double space when genre is an empty string. */
+		function nwGenreA() { var v = novelData.genre; if (typeof v === 'string' && !v.trim()) return 'a'; return 'a ' + nwPG('genre'); }
+		function nwHasAuthorStyle() { return !!nwStoredString(novelData.authorStyle).trim(); }
+		/** GMC-2 §11.9 V2: trait-only author text; never a living author's name. Traits are the book's own style guide
+		 *  (sent once, as the style guide digest); styleProfile consumption stays out of prompts (gmc1b G-NOPROMPT). */
+		function nwAuthorTraitText() { return nwStoredString(novelData.styleGuide).trim() ? 'per the style guide digest' : 'not specified'; }
+		function nwStylePhrase() { return nwHasAuthorStyle() ? 'in a trait-driven voice (' + nwAuthorTraitText() + ')' : 'in the style of ' + (novelData.authorStyle || 'generic'); }
+		function nwStyleInspired() { return nwHasAuthorStyle() ? 'trait-driven style (' + nwAuthorTraitText() + ')' : (novelData.authorStyle || 'generic') + '-inspired style'; }
+		function nwStyleLine() { return nwHasAuthorStyle() ? 'Style traits: ' + nwAuthorTraitText() : 'Style: ' + (novelData.authorStyle || 'generic'); }
+		/** GMC-2 A5: JSON example templates never carry the raw style guide or the author name. */
+		function nwA5Guide() { return nwStoredString(novelData.styleGuide) ? 'the style guide' : (novelData.styleGuide || 'default'); }
+		function nwA5Author() { return nwHasAuthorStyle() ? 'the chosen voice' : (novelData.authorStyle || 'generic'); }
+		function nwPressurePointLine() {
+			var pp = novelData && novelData.pressurePoint;
+			var t = (pp && typeof pp === 'object' && typeof pp.text === 'string') ? pp.text.trim() : '';
+			return t ? '- Pressure Point: ' + nwPromptRedact(digestText(t, 200)) : '';
 		}
 		var NW_SUBGENRE_SUGGEST = {
 			scifi: ['Hard science fiction', 'Space opera', 'Cyberpunk', 'Military science fiction', 'Post-apocalyptic', 'Time travel', 'First contact'],
@@ -4780,7 +4814,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: 'user',
 		            content: [
-		                `List 100 authors suited to drafting a ${genre} book, ranked most interesting first as style models for that book type:`,
+		                `List 100 authors suited to drafting a ${nwPromptRedact(genre)} book, ranked most interesting first as style models for that book type:`,
 		                'Stay generic to the selected genre / book type — do not force unrelated subgenres.',
 		                'Prioritize: (1) distinctive voices strongly associated with this genre/book type, (2) writers who thoughtfully bend or hybridize that genre when it still serves this book type, (3) practical stylistic value for imitation, (4) then broader notable coverage.',
 		                'Include about 20 recent authors (active in the last 5 years) and about 80 across a longer historical period, still ranked by interest for this book type not pure fame.',
@@ -5038,7 +5072,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate a robust story arc (300-400 words) for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}", crafting a thematic backbone for a compelling narrative in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
+		                `Generate a robust story arc (300-400 words) for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}", crafting a thematic backbone for a compelling narrative ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
 		                'Detail:',
 		                '- Core Concept: A universal, evocative premise (e.g., a world’s collapse, a quest for truth) with high stakes and emotional hooks, free of specific characters or settings.',
 		                '- Progression: A clear beginning (e.g., a catalyst shattering the status quo), middle (e.g., escalating revelations or conflicts), and end (e.g., transformative resolution or bittersweet closure), using vivid, genre-fitting language to convey tone and momentum.',
@@ -5048,7 +5082,7 @@ const genre = document.getElementById('genre').value;
 		                'Use the following example only as a format guide; do not replicate its specific content (e.g., settings, events):',
 		                'Example:',
 		                '{',
-		                `    "storyArc": "The narrative ignites with a ${novelData.genre}-infused rupture—perhaps a cosmic anomaly shattering a fragile peace—plunging existence into vivid uncertainty. The middle unfurls through cascading revelations, where each truth escalates the struggle with ${novelData.authorStyle || 'generic'}’s signature tension, drawing readers into a web of stakes. Themes of resilience (standing against collapse), identity (forging self in chaos), sacrifice (costs of survival), hope (light in despair), and redemption (healing old wounds) weave through, evolving from raw instinct to profound clarity. The end resolves in a ${novelData.styleGuide || 'default'}-shaped transformation—bittersweet or triumphant—leaving a world reborn yet scarred, a foundation for ${novelData.title || 'the novel'}’s rich tale."`,
+		                `    "storyArc": "The narrative ignites with a ${nwPG('genre')}-infused rupture—perhaps a cosmic anomaly shattering a fragile peace—plunging existence into vivid uncertainty. The middle unfurls through cascading revelations, where each truth escalates the struggle with ${nwA5Author()}’s signature tension, drawing readers into a web of stakes. Themes of resilience (standing against collapse), identity (forging self in chaos), sacrifice (costs of survival), hope (light in despair), and redemption (healing old wounds) weave through, evolving from raw instinct to profound clarity. The end resolves in a ${nwA5Guide()}-shaped transformation—bittersweet or triumphant—leaving a world reborn yet scarred, a foundation for ${novelData.title || 'the novel'}’s rich tale."`,
 		                '}'
 		            ].join('\n')
 		        }
@@ -5136,7 +5170,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate a dynamic general plot (400-500 words) for a ${genre} novel titled "${title}" with story arc "${storyArc}", weaving a cohesive, gripping narrative across ${numChapters} chapters in the style of ${authorStyle} with style guide "${styleGuide}".`,
+		                `Generate a dynamic general plot (400-500 words) for a ${nwPromptRedact(genre)} novel titled "${title}" with story arc "${storyArc}", weaving a cohesive, gripping narrative across ${numChapters} chapters ${nwStylePhrase()} with style guide "${nwPromptRedact(styleGuide)}".`,
 		                'Include:',
 		                '- Main Conflict: A vivid, high-stakes struggle (e.g., rebellion, discovery) rooted in the arc, with clear external and internal dimensions.',
 		                '- Key Events: 4-6 pivotal moments (e.g., inciting incident, mid-point twist, climax) with evocative descriptions, driving plot and tension across beginning, middle, and end.',
@@ -5147,7 +5181,7 @@ const genre = document.getElementById('genre').value;
 		                'Use the following example only as a format guide; do not replicate its specific content (e.g., settings, events):',
 		                'Example:',
 		                '{',
-		                `    "generalPlot": "In a ${genre} realm shaped by ${authorStyle}’s ${styleGuide}-driven vision, a forbidden experiment—say, a rift in reality—unleashes chaos across ${numChapters} chapters. It begins with a thunderous breach, the air thick with static, plunging civilizations into ${storyArc}’s turmoil. Key events unfold: a desperate alliance forms (Ch. 3), a traitor’s reveal twists loyalties (Ch. 7), a relic’s power surges (Ch. 12), a climactic stand reshapes fate (Ch. 18), all in ${authorStyle}’s taut rhythm. Stakes loom—lose this fight, and every soul unravels into silence. Subplots weave in: a sect worships the rift as divine; a race seeks a sealing artifact; a shadow clings to a fading past; a truth buried in ruins surfaces. This tale pulses with ${styleGuide}’s evocative stakes, forging a novel of desperation and hope."`,
+		                `    "generalPlot": "In a ${nwPromptRedact(genre)} realm shaped by ${nwA5Author()}’s ${nwA5Guide()}-driven vision, a forbidden experiment—say, a rift in reality—unleashes chaos across ${numChapters} chapters. It begins with a thunderous breach, the air thick with static, plunging civilizations into ${storyArc}’s turmoil. Key events unfold: a desperate alliance forms (Ch. 3), a traitor’s reveal twists loyalties (Ch. 7), a relic’s power surges (Ch. 12), a climactic stand reshapes fate (Ch. 18), all in ${nwA5Author()}’s taut rhythm. Stakes loom—lose this fight, and every soul unravels into silence. Subplots weave in: a sect worships the rift as divine; a race seeks a sealing artifact; a shadow clings to a fading past; a truth buried in ruins surfaces. This tale pulses with ${nwA5Guide()}’s evocative stakes, forging a novel of desperation and hope."`,
 		                '}'
 		            ].join('\n')
 		        }
@@ -5228,7 +5262,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: "user",
 		            content: [
-		                `Generate a vivid setting (300-400 words) for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}" and plot "${novelData.generalPlot || 'No plot provided'}", crafting an immersive, integral world in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
+		                `Generate a vivid setting (300-400 words) for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}" and plot "${novelData.generalPlot || 'No plot provided'}", crafting an immersive, integral world ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
 		                'Include:',
 		                '- Backdrop: A scalable, evocative setting (e.g., city, galaxy) that anchors the arc and plot, blending intimacy and expanse with 4-6 sensory details (e.g., echoing winds, glowing tech, damp decay) tied to its history, culture, or environment.',
 		                '- Unique Features: 3-4 distinctive elements (e.g., societal rituals, ancient relics, alien tech) with rich descriptions, shaping stakes, tone, and character interactions.',
@@ -5238,7 +5272,7 @@ const genre = document.getElementById('genre').value;
 		                'Use the following example only as a format guide; do not replicate its specific content (e.g., locations, features):',
 		                'Example:',
 		                '{',
-		                `    "setting": "In a ${novelData.genre} world sculpted by ${novelData.authorStyle || 'generic'}’s ${novelData.styleGuide || 'default'}-honed craft, the narrative unfolds across a fractured expanse where ${novelData.storyArc || 'the arc'} takes root. Towering bio-spires hum with life, their glow pulsing against a sky thick with metallic mist, while the ground trembles with forgotten machines’ echoes—a tapestry of decay and resilience. Unique features define it: a ritual of light renews hope yearly, crystalline archives whisper lost eras, a forbidden zone hums with alien resonance, and gravity wells twist the air’s texture. These echo ${novelData.generalPlot || 'the plot'}’s stakes, amplifying themes of survival and renewal in ${novelData.authorStyle || 'generic'}’s evocative lens, a stage for a tale both vast and intimate."`,
+		                `    "setting": "In a ${nwPG('genre')} world sculpted by ${nwA5Author()}’s ${nwA5Guide()}-honed craft, the narrative unfolds across a fractured expanse where ${novelData.storyArc || 'the arc'} takes root. Towering bio-spires hum with life, their glow pulsing against a sky thick with metallic mist, while the ground trembles with forgotten machines’ echoes—a tapestry of decay and resilience. Unique features define it: a ritual of light renews hope yearly, crystalline archives whisper lost eras, a forbidden zone hums with alien resonance, and gravity wells twist the air’s texture. These echo ${novelData.generalPlot || 'the plot'}’s stakes, amplifying themes of survival and renewal in ${nwA5Author()}’s evocative lens, a stage for a tale both vast and intimate."`,
 		                '}'
 		            ].join('\n')
 		        }
@@ -5410,7 +5444,7 @@ const genre = document.getElementById('genre').value;
 		    console.log('Target:', targetCount, 'Complete:', completeCharacters.length, 'Name-only:', nameOnlyCharacters.length, 'Blank slots:', blankCount);
 
 		    let promptLines = [
-		        `You are creating characters for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
+		        `You are creating characters for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}" ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
 		        `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		        `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		        `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
@@ -5454,7 +5488,7 @@ const genre = document.getElementById('genre').value;
 		        'Example:',
 		        '{',
 		        '    "characters": [',
-		        `        {"name": "SampleName", "backstory": "Born amidst ${novelData.setting || 'a unique setting'}’s glow, per ${novelData.styleGuide || 'default'}, they faced a ${novelData.generalPlot || 'plot'}-tied rift—metal clanged, shadows flickered, blood’s iron scent lingered. Driven by ${novelData.storyArc || 'the arc'}’s call—perhaps honor—they seek allies and defy foes, shaped by ${novelData.authorStyle || 'generic'}’s terse whispers. A quirk of tracing scars mirrors their past.", "arc": "Starting flawed yet bold in ${novelData.authorStyle || 'generic'}’s ${novelData.styleGuide || 'default'} lens, they clash with ${novelData.generalPlot || 'plot'}’s trials—betrayal in Ch. 4, truth in Ch. 8, sacrifice in Ch. ${novelData.numChapters || 10 - 1}—shaping a ${novelData.storyArc || 'arc'}-echoed end of renewal."}`,
+		        `        {"name": "SampleName", "backstory": "Born amidst ${novelData.setting || 'a unique setting'}’s glow, per ${nwA5Guide()}, they faced a ${novelData.generalPlot || 'plot'}-tied rift—metal clanged, shadows flickered, blood’s iron scent lingered. Driven by ${novelData.storyArc || 'the arc'}’s call—perhaps honor—they seek allies and defy foes, shaped by ${nwA5Author()}’s terse whispers. A quirk of tracing scars mirrors their past.", "arc": "Starting flawed yet bold in ${nwA5Author()}’s ${nwA5Guide()} lens, they clash with ${novelData.generalPlot || 'plot'}’s trials—betrayal in Ch. 4, truth in Ch. 8, sacrifice in Ch. ${novelData.numChapters || 10 - 1}—shaping a ${novelData.storyArc || 'arc'}-echoed end of renewal."}`,
 		        '    ]',
 		        '}'
 		    ];
@@ -5620,13 +5654,13 @@ const genre = document.getElementById('genre').value;
 		    const numToRefine = novelData.characters.length;
 
 		    const promptLines = [
-		        `Refine exactly ${numToRefine} existing characters for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with the following details:`,
+		        `Refine exactly ${numToRefine} existing characters for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}" with the following details:`,
 		        `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		        `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		        `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		        `- Existing Characters: ${JSON.stringify(digestCharacters(novelData.characters))}`,
 		        `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 3, 180))}`,
-		        `- Style: ${novelData.authorStyle || 'generic'}`,
+		        `- ${nwStyleLine()}`,
 		        `- Style Guide (digest): ${digestStyleGuide(novelData.styleGuide)}`,
 		        '',
 		        'For each character:',
@@ -5727,7 +5761,7 @@ const messages = [
 	           {
 	               role: 'user',
 	               content: [
-	                   `Generate ${numToGenerate} intricate subplots (300-400 words each) for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}", in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
+	                   `Generate ${numToGenerate} intricate subplots (300-400 words each) for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}", ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
 	                   'Each:',
 	                   '- Narrative Thread: Centers on named characters, expanding the main plot with a distinct arc (beginning, middle, resolution) across specific chapters (e.g., Ch. 3-6), enhancing stakes or emotional depth.',
 	                   '- Setting Immersion: Uses 4-6 sensory details (e.g., clanging machinery, glowing ruins) tied to the world’s culture, history, or tech, grounding the subplot with evocative imagery.',
@@ -5875,14 +5909,14 @@ const messages = [
 		    const floors = densityFloorsForBook(novelData);
 		    const before = scoreCastDensity(novelData.characters, { novelData: novelData });
 		    const promptLines = [
-		        `Enrich (densify) exactly ${novelData.characters.length} EXISTING characters for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}".`,
+		        `Enrich (densify) exactly ${novelData.characters.length} EXISTING characters for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}".`,
 		        `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		        `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		        `- Setting/world (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		        `- World Bible: ${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible'}`,
 		        `- Existing Characters: ${JSON.stringify(digestCharacters(novelData.characters))}`,
 		        `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 4, 220))}`,
-		        `- Style: ${novelData.authorStyle || 'generic'}`,
+		        `- ${nwStyleLine()}`,
 		        '',
 		        'Rules:',
 		        '- Do NOT invent a new cast from scratch; deepen the provided names.',
@@ -6087,7 +6121,7 @@ const messages = [
 		    const messages = [
 		        { role: 'system', content: getSkillSystemPrompt('tab3.enrichSubplots', 'You are a throughline densifier. Deepen existing subplots using cast + world + plot; do not invent-from-scratch pad.') },
 		        { role: 'user', content: [
-		            `Deepen exactly ${existing.length} EXISTING subplots for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}".`,
+		            `Deepen exactly ${existing.length} EXISTING subplots for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}".`,
 		            `- Plot (digest): ${digestText(novelData.generalPlot || novelData.plotOutline || '', 360)}`,
 		            `- Setting/world: ${digestText(novelData.setting || '', 280)}`,
 		            `- World Bible: ${digestWorldBible(novelData.worldBible || novelData.world) || 'none'}`,
@@ -6490,11 +6524,19 @@ const messages = [
 
 		function digestCharacter(c) {
 			if (!c || !c.name) return null;
-			return {
+			const out = {
 				name: c.name,
 				arc: digestText(c.arc || '', 120),
 				backstory: digestText(c.backstory || '', 320)
 			};
+			// GMC-2 (B3 SHOW): compact goal/obstacle/flaw/stakes digest, key `gmc`, <=200 chars; omitted when all blank (M1).
+			const gmcParts = [['want', c.goal], ['obstacle', c.obstacle], ['flaw', c.flaw], ['stakes', c.stakes]]
+				.filter(x => typeof x[1] === 'string' && x[1].trim()).map(x => x[0] + ': ' + x[1].trim().replace(/\s+/g, ' '));
+			if (gmcParts.length) {
+				const g = Array.from(gmcParts.join('; ')).slice(0, 200).join('');
+				out.gmc = typeof nwPromptRedact === 'function' ? nwPromptRedact(g) : g;
+			}
+			return out;
 		}
 
 		function digestCharacters(list, limit = 24) {
@@ -6514,10 +6556,15 @@ const messages = [
 		}
 
 		function digestSubplots(subplots, n = 3, maxEach = 180) {
-			return (subplots || []).map(subplotToPlainText).filter(Boolean).slice(0, n).map((text, i) => ({
-				id: i + 1,
-				summary: digestText(text, maxEach)
-			}));
+			const meta = (typeof novelData !== 'undefined' && novelData && subplots === novelData.subplots && Array.isArray(novelData.subplotsMeta)) ? novelData.subplotsMeta : [];
+			return (subplots || []).map((s, j) => ({ text: subplotToPlainText(s), j })).filter(x => x.text).slice(0, n).map((x, i) => {
+				const out = { id: i + 1, summary: digestText(x.text, maxEach) };
+				const e = meta[x.j] && meta[x.j].echoes;
+				if (e && typeof e === 'object' && typeof e.part === 'string' && e.part) {
+					out.echo = nwPromptRedact(digestText((e.mode || 'echoes') + ' ' + e.part + (typeof e.note === 'string' && e.note.trim() ? ': ' + e.note.trim() : ''), 100));
+				}
+				return out;
+			});
 		}
 
 		function digestWorldBible(wb, maxSummary = 320) {
@@ -6537,7 +6584,7 @@ const messages = [
 		}
 
 		function digestStyleGuide(text) {
-			return digestText(text || '', 400);
+			return nwPromptRedact(digestText(text || '', 400));
 		}
 
 		/** Prefer annotated plotOutline when generalPlot is empty (packing alignment). */
@@ -6685,7 +6732,7 @@ const messages = [
 				query: {
 					goal: 'chapter-obligations',
 					filters: {
-						genre: novelData.genre || '',
+						genre: nwPromptRedact(nwStoredString(novelData.genre)),
 						chapter: chapterNum,
 						characterIds: (novelData.characters || []).map(function (c) { return c && c.name; }).filter(Boolean),
 						themes: [],
@@ -7349,9 +7396,9 @@ const messages = [
 return c && c.name && c.backstory && c.arc; });
 			const lines = [];
 			if (part === 1) {
-				lines.push('Generate the first half of Chapter ' + chapterNum + ' (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for a ' + (novelData.genre || '') + ' novel titled "' + (novelData.title || 'Untitled') + '" with the following details:');
+				lines.push('Generate the first half of Chapter ' + chapterNum + ' (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for ' + nwGenreA() + ' novel titled "' + (novelData.title || 'Untitled') + '" with the following details:');
 			} else {
-				lines.push('Continue Chapter ' + chapterNum + ' from this first half to complete the second half (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for a ' + (novelData.genre || '') + ' novel titled "' + (novelData.title || 'Untitled') + '":');
+				lines.push('Continue Chapter ' + chapterNum + ' from this first half to complete the second half (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for ' + nwGenreA() + ' novel titled "' + (novelData.title || 'Untitled') + '":');
 				lines.push('- **First Half:** ' + (opts.firstHalf || ''));
 			}
 			lines.push('- **Story Arc (digest):** ' + digestText(novelData.storyArc || 'No arc provided', 280));
@@ -8068,8 +8115,8 @@ return c && c.name && c.backstory && c.arc; });
 			const charSource = options.characters || novelData.characters || [];
 			const pack = {
 				title: novelData.title || 'Untitled',
-				genre: novelData.genre || '',
-				authorStyle: novelData.authorStyle || '',
+				genre: nwPromptRedact(nwStoredString(novelData.genre)),
+				authorStyle: nwHasAuthorStyle() ? nwAuthorTraitText() : '',
 				styleGuideDigest: digestStyleGuide(novelData.styleGuide),
 				storyArcDigest: digestText(novelData.storyArc || '', 280),
 				plotDigest: (typeof getPlotDigestText === 'function') ? getPlotDigestText(320) : digestText(novelData.plotOutline || novelData.generalPlot || '', 320),
@@ -8606,7 +8653,7 @@ return c && c.name && c.backstory && c.arc; });
 				excerpts.push({
 					refId: 'style-guide',
 					entityType: 'StyleExemplar',
-					text: _trimExcerpt(novelData.styleGuide, 500),
+					text: _trimExcerpt(nwPromptRedact(novelData.styleGuide), 500),
 					score: 0.7,
 					citations: []
 				});
@@ -8648,7 +8695,7 @@ return c && c.name && c.backstory && c.arc; });
 				query: {
 					goal: query.goal || 'chapter-draft',
 					filters: {
-						genre: novelData.genre || '',
+						genre: nwPromptRedact(nwStoredString(novelData.genre)),
 						chapter: query.chapter || 0,
 						characterIds: chars.map(c => c && c.name).filter(Boolean),
 						themes: [],
@@ -10967,7 +11014,7 @@ return c && c.name && c.backstory && c.arc; });
 			                'Use the following example only as a format guide; do not replicate its specific content (e.g., chapters, fixes):',
 			                '{',
 			                '    "improvements": [',
-			                `        "Pacing in early chapters lags due to heavy description, like a detailed scene slowing the flow, disrupting the ${novelData.genre} tone. Adjust by trimming excess, focusing on immediate stakes—like a tense moment tied to the plot—and weaving action to sustain momentum, aligning with themes like ${novelData.storyArc.split(' ').slice(0, 2).join(' ') || 'narrative stakes'}."`,
+			                `        "Pacing in early chapters lags due to heavy description, like a detailed scene slowing the flow, disrupting the ${nwPG('genre')} tone. Adjust by trimming excess, focusing on immediate stakes—like a tense moment tied to the plot—and weaving action to sustain momentum, aligning with themes like ${novelData.storyArc.split(' ').slice(0, 2).join(' ') || 'narrative stakes'}."`,
 			                '    ]',
 			                '}'
 			            ].join('\n')
@@ -11155,7 +11202,7 @@ return c && c.name && c.backstory && c.arc; });
 			        {
 			            role: 'user',
 			            content: [
-			                `Break down this suggested improvement for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" into specific, actionable edits for characters, subplots, novel outlines, chapter outlines, and chapter content:`,
+			                `Break down this suggested improvement for ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}" into specific, actionable edits for characters, subplots, novel outlines, chapter outlines, and chapter content:`,
 			                `- **Improvement**: ${improvement.text}`,
 			                `- **Chapter Digests**: ${chaptersToSend || '[]'}`,
 			                `- **Characters**: ${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}`,
@@ -11793,7 +11840,7 @@ return c && c.name && c.backstory && c.arc; });
 			        {
 			            role: 'user',
 			            content: [
-			                `Incorporate the following improvements into the outlines of a ${novelData.genre} novel:`,
+			                `Incorporate the following improvements into the outlines of ${nwGenreA()} novel:`,
 			                `- Improvements: ${improvements}`,
 			                `- Existing Novel Outline: ${novelData.novelOutline || 'None'}`,
 			                `- Existing Annotated Plot Outline: ${novelData.plotOutline || 'None'}`,
@@ -12061,7 +12108,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		            ...novelData,
 		            ...normalizedNovelData,
 		            // GMC-1b A8/A13: a book without genre/authorStyle must not inherit the open book's (or the 'scifi' default).
-		            genre: Object.prototype.hasOwnProperty.call(normalizedNovelData, 'genre') ? normalizedNovelData.genre : '',
+		            // GMC-2 N6/N2: genre is a string or '' (same typeof check as authorStyle). F5: styleGuide comes only from the imported book.
+		            genre: typeof normalizedNovelData.genre === 'string' ? normalizedNovelData.genre : '',
+		            styleGuide: typeof normalizedNovelData.styleGuide === 'string' ? normalizedNovelData.styleGuide : '',
 		            authorStyle: typeof normalizedNovelData.authorStyle === 'string' ? normalizedNovelData.authorStyle : '',
 		            authors: Array.isArray(normalizedNovelData.authors) ? normalizedNovelData.authors : [],
 		            characters: Array.isArray(normalizedNovelData.characters) ? normalizedNovelData.characters : [],
@@ -12402,7 +12451,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate comprehensive outlines for a ${novelData.genre} novel with ${novelData.numChapters || 10} chapters, using title "${novelData.title || 'Untitled'}", story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters))}", subplots "${JSON.stringify(digestSubplots(novelData.subplots, 4, 200)) || 'No subplots provided'}", world bible "${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible provided'}", in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}", existing novel outline "${novelData.novelOutline || 'None'}", plot outline "${novelData.plotOutline || 'None'}", arc outline "${novelData.storyArcOutline || 'None'}".`,
+		                `Generate comprehensive outlines for ${nwGenreA()} novel with ${novelData.numChapters || 10} chapters, using title "${novelData.title || 'Untitled'}", story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters))}", subplots "${JSON.stringify(digestSubplots(novelData.subplots, 4, 200)) || 'No subplots provided'}", world bible "${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible provided'}", ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}", existing novel outline "${novelData.novelOutline || 'None'}", plot outline "${novelData.plotOutline || 'None'}", arc outline "${novelData.storyArcOutline || 'None'}".`,
 		                '- Novel Outline: 500-600 words, a sweeping summary of all chapters, detailing arc progression (beginning, middle, end) with 4-6 turning points, 3-4 subplot integrations, and 2-3 thematic pillars (e.g., hope, betrayal), rich with evocative stakes and tone.',
 		                '- Annotated Plot Outline: 600-750 words, chapter-by-chapter (1-2 events each) with escalating stakes, 4-6 subplot connections, and sensory details, ensuring narrative flow and tension in the selected style.',
 		                '- Annotated Story Arc Outline: 500-600 words, a thematic odyssey with 4-6 emotional beats per act (beginning, middle, end), linked to character arcs and subplots, no names, emphasizing universal resonance.',
@@ -12854,13 +12903,14 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate a detailed outline and arc for Chapter ${chapterNum} of a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with the following details (use provided info or generate where missing), in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
+		                `Generate a detailed outline and arc for Chapter ${chapterNum} of ${nwGenreA()} novel titled "${novelData.title || 'Untitled'}" with the following details (use provided info or generate where missing), ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
 		                `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		                `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		                `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		                `- World Bible: ${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible provided'}`,
 		                `- Characters: ${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}`,
 		                `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 3, 180))}`,
+		                ...(nwPressurePointLine() ? [nwPressurePointLine()] : []),
 		                `- Novel Outline (digest): ${digestText(novelData.novelOutline || 'No outline provided', 400)}`,
 		                `- Annotated Plot Outline (digest): ${digestText(novelData.plotOutline || 'No plot outline provided', 400)}`,
 		                `- Annotated Story Arc Outline (digest): ${digestText(novelData.storyArcOutline || 'No arc outline provided', 400)}`,
@@ -12990,15 +13040,16 @@ function isSecretField(k) { const n = normalizeName(k);
 		    const plotOutline = novelData.plotOutline || "No plot outline provided";
 		    const arcOutline = novelData.storyArcOutline || "No arc outline provided";
 		    const chapterContent = currentContent || "None";
-		    const style = novelData.authorStyle || "nealstephenson"; // Default style
-		    const styleGuide = novelData.styleGuide || defaultAuthors["nealstephenson"].styleGuide;
+		    // GMC-2 A4: no default-author fallback; trait-only style line and redacted style digest, omitted when empty.
+		    const style = nwHasAuthorStyle() ? nwStyleLine() : '';
+		    const styleGuide = digestStyleGuide(nwStoredString(novelData.styleGuide));
 
 		    const messages = [
 		        { role: "system", content: getSkillSystemPrompt('tab4.updateChapterOutline', 'You are a creative writing assistant.') },
 		        {
 		            role: "user",
 		            content: [
-		                `Update the outline and arc for Chapter ${chapterNum} of a ${novelData.genre} novel titled "${title}" with the following details:`,
+		                `Update the outline and arc for Chapter ${chapterNum} of ${nwGenreA()} novel titled "${title}" with the following details:`,
 		                `- Story Arc: ${storyArc}`,
 		                `- Plot: ${generalPlot}`,
 		                `- Setting: ${setting}`,
@@ -13010,8 +13061,8 @@ function isSecretField(k) { const n = normalizeName(k);
 		                `- Annotated Story Arc Outline: ${arcOutline}`,
 		                `- Current Chapter Outline and Arc: ${chapterContent}`,
 		                `- Improvements to Incorporate: ${improvements}`,
-		                `- Style: ${style}`,
-		                `- Style Guide: ${styleGuide}`,
+		                ...(style ? [`- ${style}`] : []),
+		                ...(styleGuide ? [`- Style Guide (digest): ${styleGuide}`] : []),
 		                "Maintain consistency with the overall story arc, plot, and subplots.",
 		                "Return the response as a JSON object with this exact structure, without markdown code block markers:",
 		                "{",
@@ -14493,7 +14544,7 @@ function isSecretField(k) { const n = normalizeName(k);
 
 		    // Part 1 — blueprint-bound pack (obligations over pad quotas)
 		    const messagesPart1 = [
-			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${novelData.authorStyle || 'generic'}-inspired style, adaptable to any genre.`, chapterNum) },
+			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${nwStyleInspired()}, adaptable to any genre.`, chapterNum) },
 		        {
 		            role: 'user',
 		            content: buildGenerateChapterUserContent(chapterNum, 1, { continuityPacket: continuityPacket })
@@ -14542,7 +14593,7 @@ function isSecretField(k) { const n = normalizeName(k);
 
 		    // Part 2
 			const messagesPart2 = [
-			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${novelData.authorStyle || 'generic'}-inspired style, adaptable to any genre.`, chapterNum) },
+			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${nwStyleInspired()}, adaptable to any genre.`, chapterNum) },
 			    {
 			        role: 'user',
 			        content: buildGenerateChapterUserContent(chapterNum, 2, { continuityPacket: continuityPacket, firstHalf: chapterContent })
@@ -16460,13 +16511,14 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Update Chapter ${chapterNum} (~${novelData.chapterLength} words) of a ${novelData.genre} novel with the following details, incorporating the specified improvements:`,
+		                `Update Chapter ${chapterNum} (~${novelData.chapterLength} words) of ${nwGenreA()} novel with the following details, incorporating the specified improvements:`,
 		                `- Title: ${novelData.title || 'Untitled'}`,
 		                `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		                `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		                `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		                `- Characters: ${JSON.stringify(digestCharacters(novelData.characters))}`,
 		                `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 3, 180))}`,
+		                ...(nwPressurePointLine() ? [nwPressurePointLine()] : []),
 		                `- Novel Outline (digest): ${digestText(novelData.novelOutline || 'No outline provided', 400)}`,
 		                `- Annotated Plot Outline (digest): ${digestText(novelData.plotOutline || 'No plot outline provided', 400)}`,
 		                `- Annotated Story Arc Outline (digest): ${digestText(novelData.storyArcOutline || 'No arc outline provided', 400)}`,
@@ -16475,7 +16527,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		                `- Previous Chapters: ${trimmedContext || 'No previous content'}`,
 		                `- Current Chapter Content: ${currentContent || 'No current content'}`,
 		                `- Improvements to Incorporate: ${improvements || 'None'}`,
-		                `- Style: ${novelData.authorStyle || 'generic'}`,
+		                `- ${nwStyleLine()}`,
 		                `- Style Guide (digest): ${digestStyleGuide(novelData.styleGuide)}`,
 		                'Maintain consistency with the overall story arc, chapter outlines, and character arcs.',
 		                'Return the response as a JSON object with this exact structure, without markdown code block markers:',
@@ -16528,12 +16580,12 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Suggest story info for a ${novelData.genre} novel with the following details (use provided info or generate where missing):`,
+		                `Suggest story info for ${nwGenreA()} novel with the following details (use provided info or generate where missing):`,
 		                `- Title: ${novelData.title || 'Suggest a title'}`,
 		                `- Story Arc: ${novelData.storyArc || 'Suggest a story arc'}`,
 		                `- General Plot: ${novelData.generalPlot || 'Suggest a general plot'}`,
 		                `- Setting: ${novelData.setting || 'Suggest a setting'}`,
-		                `- Style: ${novelData.authorStyle || 'generic'}`,
+		                `- ${nwStyleLine()}`,
 		                '',
 		                'Requirements:',
 		                '- **Title**: A unique, evocative title (5-10 words) reflecting the genre and thematic tone.',

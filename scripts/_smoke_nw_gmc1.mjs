@@ -26,10 +26,12 @@ const PINS = {
   blankDigest: '6c5fda9e848a8d0f8d3d5d9da006089526fe580bb6fb51212cb7dd9d6c0bf4fb',
   export_v0rich: 'd1bff6d6ae755fb055abcea1bc902ae068f2766834d2263e66f97c5bd4541990',
   export_nws1: 'ee4c9f9062252ae8fffa08bbb5321311dfb7270effd4f14a2f8d296ec7d0d9bf',
-  prompts_blank_off: '90006d83b41ab78c55433ea453d443f790089f0ab728026cd8073035857206e4',
-  prompts_blank_on: '90006d83b41ab78c55433ea453d443f790089f0ab728026cd8073035857206e4',
-  prompts_gmc_off: '90006d83b41ab78c55433ea453d443f790089f0ab728026cd8073035857206e4',
-  prompts_gmc_on: '90006d83b41ab78c55433ea453d443f790089f0ab728026cd8073035857206e4',
+  // GMC-2 CoS option 3 re-baseline (was 90006d83... on 9429e53c/ce4917fa). Every changed byte traced to the GMC digest,
+  // trait-only authors or A5: /workspace/i183-work/gmc2/rebaseline/side-by-side.log.
+  prompts_blank_off: '3c95f937175d6722f8d03e6b6cd0f985f8b0734e28124e536dd176c8499773dd',
+  prompts_blank_on: '3c95f937175d6722f8d03e6b6cd0f985f8b0734e28124e536dd176c8499773dd',
+  prompts_gmc_off: '0d623fdd1fb551521439f2ab86b8dab85c5eec0af4b77a4e324dc199a91f88b2',
+  prompts_gmc_on: '0d623fdd1fb551521439f2ab86b8dab85c5eec0af4b77a4e324dc199a91f88b2',
 };
 
 const checks = [];
@@ -413,9 +415,13 @@ async function capturePrompts(books, scorer) {
       const tag = `${fx}_${scorer ? 'on' : 'off'}`;
       let r; try { r = await capturePrompts(sets[fx], scorer); } catch (e) { r = { calls: [], steps: [], err: e.message }; }
       const text = JSON.stringify(r.calls);
+      if (process.env.NW_GMC1_DUMP_DIR) fs.writeFileSync(path.join(process.env.NW_GMC1_DUMP_DIR, `prompts_${tag}.json`), JSON.stringify(r.calls, null, 1));
       if (process.env.NW_GMC1_DEBUG) console.log(tag, JSON.stringify(r.steps));
       check(`OBL-B-CAP:${tag}`, `(b) prompts captured (${fx}, scorer ${scorer ? 'ON' : 'OFF'}): ${r.calls.length} calls`, r.calls.length >= 6, JSON.stringify(r.steps) + (r.err || ''));
-      if (fx === 'gmc') check(`OBL-B-NOGMC:${tag}`, `(b) GMC-1a adds no obstacle/stakes/pressurePoint/echoes text to any prompt (${tag})`, !/obstacle \d|stakes \d|core tension|old wound|echo note/.test(text), 'GMC text leaked into a prompt');
+      // GMC-2 option 3: inverted. The GMC digest key `gmc` is present and every value is <=200 code points.
+      if (fx === 'gmc') { const vals = (text.match(/\\"gmc\\":\\"((?:[^\\]|\\\\[^"])*?)\\"/g) || []);
+        const lens = vals.map((v) => Array.from(JSON.parse('"' + v.replace(/^\\"gmc\\":\\"/, '').replace(/\\"$/, '') + '"')).length);
+        check(`OBL-B-NOGMC:${tag}`, `(b) GMC-2: prompts carry the gmc digest key, each value <=200 chars (${tag})`, vals.length > 0 && lens.every((l) => l <= 200), `gmc keys=${vals.length} lens=${lens.join(',')}`); }
       pinCheck(`OBL-B-PIN:${tag}`, `(b) [pin] captured prompts byte-identical to 9429e53c (${tag})`, 'prompts_' + tag, sha(text));
     }
   }
