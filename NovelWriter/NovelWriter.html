@@ -344,7 +344,9 @@ Synced: 2026-04-19
 			        </div>
 			        <label for="genre">Genre:</label>
 
-			        <select id="genre" onchange="enableAuthorFetch()">
+			        <!-- #183 GMC-1b (A8): genre is a combo; off-list text is kept verbatim. Default stays "scifi" for a new book. -->
+			        <input type="text" id="genre" list="nwGenreSuggest" value="scifi" autocomplete="off" placeholder="Pick a genre or type your own" onchange="nwGenreChanged()">
+			        <datalist id="nwGenreSuggest">
 			            <option value="scifi">Science Fiction</option>
 			            <option value="fantasy">Fantasy</option>
 			            <option value="mystery">Mystery</option>
@@ -354,7 +356,19 @@ Synced: 2026-04-19
 			            <option value="horror">Horror</option>
 			            <option value="western">Western</option>
 			            <option value="literary">Literary Fiction</option>
-			        </select>
+			            <option value="FICTION / Science Fiction / General">BISAC FIC028000</option>
+			            <option value="FICTION / Fantasy / General">BISAC FIC009000</option>
+			            <option value="FICTION / Mystery &amp; Detective / General">BISAC FIC022000</option>
+			            <option value="FICTION / Romance / General">BISAC FIC027000</option>
+			            <option value="FICTION / Historical / General">BISAC FIC014000</option>
+			            <option value="FICTION / Thrillers / General">BISAC FIC031000</option>
+			            <option value="FICTION / Horror">BISAC FIC015000</option>
+			            <option value="FICTION / Westerns">BISAC FIC033000</option>
+			            <option value="FICTION / Literary">BISAC FIC019000</option>
+			        </datalist>
+			        <label for="subGenre">Sub-genre:</label>
+			        <input type="text" id="subGenre" list="nwSubGenreSuggest" autocomplete="off" placeholder="Pick a sub-genre or type your own">
+			        <datalist id="nwSubGenreSuggest"></datalist>
 			        <label for="authorStyle">Author Style:</label>
 			        <select id="authorStyle" onchange="updateStyleGuide()">
 			            <option value="" selected>Fetch more authors</option>
@@ -364,6 +378,9 @@ Synced: 2026-04-19
 			            <option value="robertaheinlein">Robert A. Heinlein</option>
 			            <option value="ursulakleguin">Ursula K. Le Guin</option>
 			        </select>
+			        <!-- #183 GMC-1b (A13/V-R3): the stored authorStyle lives in this combo, verbatim (typed or picked). -->
+			        <input type="text" id="authorStyleText" list="nwAuthorSuggest" autocomplete="off" placeholder="Or type an author name" oninput="nwAuthorTyped()">
+			        <datalist id="nwAuthorSuggest"></datalist>
 			        <button onclick="fetchAuthors()">Fetch Authors</button>
 			        <label for="styleGuide">Editable Style Guide:</label>
 			        <textarea id="styleGuide" placeholder="Select an author to view or edit their style guide"></textarea>
@@ -2279,7 +2296,7 @@ let activeAICallCount = 0;
 		var NW_S1_SCHEMA_VERSION = 1;
 		var nwMigrateInProgress = false;
 		var nwOpaqueRngCurrent = null;
-		var NW_S1_KEYS = ['storyWorld', 'subplotsMeta', 'chapterFlags', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion', 'pressurePoint'];
+		var NW_S1_KEYS = ['storyWorld', 'subplotsMeta', 'chapterFlags', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion', 'pressurePoint', 'genreSpec', 'styleProfile'];
 		var NW_S1_KEY_TYPES = {
 			storyWorld: 'object',
 			subplotsMeta: 'array',
@@ -2292,12 +2309,175 @@ let activeAICallCount = 0;
 			chapterScenes: 'array',
 			chapterIds: 'array',
 			nwSchemaVersion: 'number',
-			pressurePoint: 'object'
+			pressurePoint: 'object',
+			genreSpec: 'object',
+			styleProfile: 'object'
 		};
 		var NW_S1_WHOLE_REPLACE = { genreProfiles: 1, structureTemplate: 1, immersionWeight: 1, arc: 1, subplots: 1, role: 1, setupRefs: 1 };
 		var NW_S1_LOCKED_ARRAYS = { concepts: 'id', rules: 'id', locations: 'id', systems: 'id', themes: 'id' };
 		var NW_S1_CHAR_KNOWN = ['name', 'backstory', 'arc', 'role', 'goal', 'flaw', 'notes', 'obligations', 'id', 'voice', 'relationships', 'explainerFor', 'knows', 'obstacle', 'stakes']; // obstacle/stakes: documentation only (warn-only, never a filter)
 		var NW_S1_SCENE_MARKER_RE = /\[\[\s*scene\b|<<+\s*scene\b|<!--\s*scene\b/i;
+
+		// ---- #183 GMC-1b: genreSpec + styleProfile storage (PLAN v3.0 §11.2/§11.5/§11.6a). Schema and data only: nothing here is read by a prompt.
+		// Normalizers are lazy (run on read); absent keys stay absent until the user edits. Each function is self-contained (the v23 harness
+		// extracts them one by one). Off-list text is kept verbatim apart from end trimming; an id is set only on an exact match.
+		function nwGenreSpecNormalize(nd) {
+			var GENRE_IDS = ['scifi', 'fantasy', 'mystery', 'romance', 'historical', 'thriller', 'horror', 'western', 'literary'];
+			var txt = function (v) { return typeof v === 'string' ? v.trim() : ''; };
+			var tagged = function (v, ids) {
+				var t = txt(v && typeof v === 'object' ? v.text : v);
+				var sid = (v && typeof v === 'object' && typeof v.id === 'string' && ids.indexOf(v.id) >= 0) ? v.id : null;
+				return { text: t, id: sid || (ids.indexOf(t) >= 0 ? t : null) };
+			};
+			var strList = function (a) { return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }).map(function (x) { return x.trim(); }).filter(Boolean) : []; };
+			var g = (nd && nd.genreSpec && typeof nd.genreSpec === 'object' && !Array.isArray(nd.genreSpec)) ? nd.genreSpec : null;
+			var content = (g && g.content) ? tagged(g.content, GENRE_IDS) : tagged(txt(nd && nd.genre), GENRE_IDS);
+			var f = (g && g.facets && typeof g.facets === 'object') ? g.facets : {};
+			var facets = {};
+			['contentGenre', 'setting', 'time', 'tone', 'heat', 'age'].forEach(function (k) { facets[k] = tagged(f[k], []); });
+			var bisac = (g && Array.isArray(g.bisac)) ? g.bisac.filter(function (b) { return b && typeof b.code === 'string' && b.code.trim(); })
+				.map(function (b) { return { code: b.code.trim(), label: txt(b.label) }; }) : [];
+			return { content: content, subGenre: tagged(g && g.subGenre, []), bisac: bisac, facets: facets, tropes: strList(g && g.tropes) };
+		}
+		function nwAuthorRefNormalize(s) {
+			var t = typeof s === 'string' ? s.trim() : '';
+			var ids = (typeof defaultAuthors !== 'undefined' && defaultAuthors) ? Object.keys(defaultAuthors) : [];
+			return { text: t, id: ids.indexOf(t) >= 0 ? t : null, mode: 'attribute' };
+		}
+		function nwStyleProfileNormalize(nd) {
+			// legacy nd.styleGuide / nd.authorStyle are NEVER read here (V-T6; §11.2 comparableAuthors: not copied)
+			var s = (nd && nd.styleProfile && typeof nd.styleProfile === 'object' && !Array.isArray(nd.styleProfile)) ? nd.styleProfile : {};
+			var cap = function (v, n) { return Array.from(typeof v === 'string' ? v.trim() : '').slice(0, n).join(''); };
+			var strList = function (a) { return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }).map(function (x) { return x.trim(); }).filter(Boolean) : []; };
+			var num = function (v) { return (typeof v === 'number' && isFinite(v)) ? v : null; };
+			var obj = function (v) { return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; };
+			var pv = obj(s.pov), m = obj(s.metrics), lx = obj(s.lexicon), dd = obj(s.doDont), ea = s.emulateAuthor;
+			var ids = (typeof defaultAuthors !== 'undefined' && defaultAuthors) ? Object.keys(defaultAuthors) : [];
+			var out = {};
+			['voice', 'dictionRegister', 'sentenceRhythm', 'dialogueStyle', 'figurativeDensity'].forEach(function (k) { out[k] = cap(s[k], 1024); });
+			out.pov = { person: [1, 2, 3, 'mixed'].indexOf(pv.person) >= 0 ? pv.person : '', tense: ['past', 'present'].indexOf(pv.tense) >= 0 ? pv.tense : '',
+				distance: ['close', 'medium', 'distant'].indexOf(pv.distance) >= 0 ? pv.distance : '', perScene: pv.perScene === true };
+			out.metrics = {};
+			['sentenceLenMean', 'sentenceLenSd', 'dialogueRatio', 'descriptionDensity', 'fkGrade', 'profanity', 'heat'].forEach(function (k) { out.metrics[k] = num(m[k]); });
+			if (num(m.tolerance) !== null) out.metrics.tolerance = num(m.tolerance);
+			out.lexicon = { banned: strList(lx.banned), favored: strList(lx.favored) };
+			out.avoidList = strList(s.avoidList);
+			out.doDont = { do: strList(dd.do), dont: strList(dd.dont) };
+			out.samplePassage = cap(s.samplePassage, 2000);
+			out.comparableAuthors = Array.isArray(s.comparableAuthors) ? s.comparableAuthors.map(function (a) {
+				var r = nwAuthorRefNormalize(a && typeof a === 'object' ? a.text : a);
+				var aid = (a && typeof a === 'object' && typeof a.id === 'string' && ids.indexOf(a.id) >= 0) ? a.id : r.id; // N4: only an exact defaultAuthors key
+				return { text: r.text, id: aid, traits: cap(a && typeof a === 'object' ? a.traits : '', 1024) };
+			}).filter(function (a) { return a.text; }) : [];
+			out.emulateAuthor = ea ? nwAuthorRefNormalize(typeof ea === 'object' ? ea.text : ea) : { text: '', id: null, mode: 'attribute' };
+			out.source = ['user', 'ai'].indexOf(s.source) >= 0 ? s.source : '';
+			out.confirmedAt = typeof s.confirmedAt === 'string' ? s.confirmedAt.trim() : '';
+			return out;
+		}
+		function nwStyleProfileDigest(nd, max) {
+			// Planned API for GMC-2. Not called by any prompt in GMC-1b. Empty profile + empty guide -> '' (no default-author fallback, ever).
+			var p = nwStyleProfileNormalize(nd);
+			var sg = (nd && typeof nd.styleGuide === 'string') ? nd.styleGuide.trim() : '';
+			var deep = function (v) {
+				if (v === '' || v === null || v === false || v === undefined) return true;
+				if (Array.isArray(v)) return v.every(deep);
+				if (typeof v === 'object') return Object.keys(v).filter(function (k) { return k !== 'mode'; }).every(function (k) { return deep(v[k]); });
+				return false;
+			};
+			if (deep(p) && !sg) return '';
+			var parts = [];
+			['voice', 'dictionRegister', 'sentenceRhythm', 'dialogueStyle', 'figurativeDensity'].forEach(function (k) { if (p[k]) parts.push(k + ': ' + p[k]); });
+			if (p.pov.person !== '' || p.pov.tense) parts.push('pov: ' + p.pov.person + ' ' + p.pov.tense);
+			if (sg) parts.push('guide: ' + sg);
+			return Array.from(parts.join('; ')).slice(0, max || 400).join('');
+		}
+		// A13 (v2.6 M1/M2): the canonical author id is the defaultAuthors KEY; never derived from the display name.
+		function nwAuthorOptionValue(author) {
+			var ks = Object.keys(defaultAuthors);
+			for (var i = 0; i < ks.length; i++) { if (defaultAuthors[ks[i]] === author) return ks[i]; }
+			throw new Error('nwAuthorOptionValue: author not in defaultAuthors');
+		}
+		// Stored strings round-trip verbatim; a non-string scalar becomes its string form, null/undefined -> '' (schema: genre/authorStyle are strings).
+		function nwStoredString(v) {
+			if (typeof v === 'string') return v;
+			if (v == null || typeof v === 'object') return '';
+			return String(v);
+		}
+		var NW_SUBGENRE_SUGGEST = {
+			scifi: ['Hard science fiction', 'Space opera', 'Cyberpunk', 'Military science fiction', 'Post-apocalyptic', 'Time travel', 'First contact'],
+			fantasy: ['Epic fantasy', 'Urban fantasy', 'Sword and sorcery', 'Dark fantasy', 'Historical fantasy', 'Cozy fantasy'],
+			mystery: ['Cozy mystery', 'Hard-boiled', 'Police procedural', 'Amateur sleuth', 'Locked room'],
+			romance: ['Contemporary romance', 'Historical romance', 'Paranormal romance', 'Romantic suspense', 'Romantic comedy'],
+			historical: ['Ancient world', 'Medieval', 'Regency', 'World War II', 'Saga'],
+			thriller: ['Psychological thriller', 'Legal thriller', 'Espionage', 'Techno-thriller', 'Domestic thriller'],
+			horror: ['Gothic', 'Cosmic horror', 'Supernatural', 'Folk horror', 'Psychological horror'],
+			western: ['Traditional western', 'Weird western', 'Frontier saga'],
+			literary: ['Coming of age', 'Family saga', 'Magical realism', 'Satire']
+		};
+		// Sub-genre combo: suggestions follow the genre option id; an unknown genre gets none (free text only).
+		function nwRefreshSubGenreSuggest() {
+			var dl = document.getElementById('nwSubGenreSuggest');
+			var gEl = document.getElementById('genre');
+			if (!dl) return;
+			var list = NW_SUBGENRE_SUGGEST[gEl ? String(gEl.value).trim() : ''] || [];
+			while (dl.firstChild) dl.removeChild(dl.firstChild);
+			for (var i = 0; i < list.length; i++) { var o = document.createElement('option'); o.value = list[i]; dl.appendChild(o); }
+		}
+		function nwRefreshAuthorSuggest() {
+			var dl = document.getElementById('nwAuthorSuggest');
+			if (!dl || typeof defaultAuthors === 'undefined') return;
+			while (dl.firstChild) dl.removeChild(dl.firstChild);
+			var ks = Object.keys(defaultAuthors);
+			for (var i = 0; i < ks.length; i++) { var o = document.createElement('option'); o.value = ks[i]; o.label = defaultAuthors[ks[i]].name; dl.appendChild(o); }
+		}
+		// Loader half of the Tab 1 combos: sub-genre text from genreSpec, authorStyleText = stored authorStyle verbatim.
+		function nwApplyStoryInfoCombos() {
+			var sg = document.getElementById('subGenre');
+			if (sg) sg.value = nwGenreSpecNormalize(novelData).subGenre.text;
+			nwRefreshSubGenreSuggest();
+			var at = document.getElementById('authorStyleText');
+			if (at) at.value = nwStoredString(novelData.authorStyle);
+			nwRefreshAuthorSuggest();
+		}
+		function nwGenreChanged() {
+			nwRefreshSubGenreSuggest();
+			if (typeof enableAuthorFetch === 'function') enableAuthorFetch();
+		}
+		// Typing an exact option value selects it in the picker; anything else leaves the picker on "fetch" and the text as typed.
+		function nwAuthorTyped() {
+			var t = document.getElementById('authorStyleText'), sel = document.getElementById('authorStyle');
+			if (!t || !sel) return;
+			var hit = Array.prototype.some.call(sel.options || [], function (o) { return o.value !== '' && o.value === t.value; });
+			sel.value = hit ? t.value : '';
+		}
+		// Save reads the combo first. A non-empty picker value wins only when the combo is empty or holds another option value
+		// (a later pick); typed off-list text is never replaced by the picker.
+		function nwCollectAuthorStyle() {
+			var t = document.getElementById('authorStyleText'), sel = document.getElementById('authorStyle');
+			var text = t ? t.value : '', picked = sel ? sel.value : '';
+			if (!t) return picked;
+			if (picked && picked !== text) {
+				var isOpt = text === '' || Array.prototype.some.call(sel.options || [], function (o) { return o.value !== '' && o.value === text; });
+				if (isOpt) return picked;
+			}
+			return text;
+		}
+		// genreSpec is written only when the user changed the sub-genre or the genre text of an existing genreSpec (absent stays absent; §11.5).
+		function nwCollectGenreSpec() {
+			var sgEl = document.getElementById('subGenre');
+			if (!sgEl) return;
+			var cur = nwGenreSpecNormalize(novelData);
+			var sub = String(sgEl.value || '').trim();
+			var has = novelData.genreSpec && typeof novelData.genreSpec === 'object' && !Array.isArray(novelData.genreSpec);
+			var genreText = nwStoredString(novelData.genre).trim();
+			var subChanged = sub !== cur.subGenre.text;
+			var contentChanged = has && genreText !== cur.content.text;
+			if (!subChanged && !contentChanged) return;
+			var next = has ? JSON.parse(JSON.stringify(novelData.genreSpec)) : {};
+			if (!has || contentChanged) next.content = nwGenreSpecNormalize({ genre: genreText }).content;
+			if (subChanged) next.subGenre = { text: sub, id: null };
+			novelData.genreSpec = next;
+		}
 
 		function nwOwnerLocked() {
 			if (nwMigrateInProgress) return false;
@@ -4544,7 +4724,7 @@ let activeAICallCount = 0;
 			authorSelect.innerHTML = '';
 			Object.values(defaultAuthors).forEach(author => {
 				const option = document.createElement('option');
-				option.value = author.name.toLowerCase().replace(/\s+/g, '');
+				option.value = nwAuthorOptionValue(author);
 				option.textContent = author.name;
 				authorSelect.appendChild(option);
 			});
@@ -4560,6 +4740,9 @@ let activeAICallCount = 0;
 	    function updateStyleGuide() {
 	        const authorStyle = document.getElementById('authorStyle').value;
 	        const styleGuideTextarea = document.getElementById('styleGuide');
+	        // #183 GMC-1b: a pick (user or programmatic) is mirrored into the authorStyleText combo; an empty pick leaves typed text alone.
+	        const authorTextEl = document.getElementById('authorStyleText');
+	        if (authorStyle && authorTextEl) authorTextEl.value = authorStyle;
 	        if (defaultAuthors[authorStyle]) {
 	            styleGuideTextarea.value = defaultAuthors[authorStyle].styleGuide;
 	        } else if (!authorStyle) {
@@ -4621,7 +4804,7 @@ const genre = document.getElementById('genre').value;
 		        authorSelect.innerHTML = '';
 		        Object.values(defaultAuthors).forEach(author => {
 		            const option = document.createElement('option');
-		            option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		            option.value = nwAuthorOptionValue(author);
 		            option.textContent = author.name;
 		            authorSelect.appendChild(option);
 		        });
@@ -4693,7 +4876,7 @@ const genre = document.getElementById('genre').value;
 		        authorSelect.innerHTML = '';
 		        Object.values(defaultAuthors).forEach(author => {
 		            const option = document.createElement('option');
-		            option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		            option.value = nwAuthorOptionValue(author);
 		            option.textContent = author.name;
 		            authorSelect.appendChild(option);
 		        });
@@ -4720,7 +4903,7 @@ const genre = document.getElementById('genre').value;
 		        authorSelect.innerHTML = '';
 		        Object.values(defaultAuthors).forEach(author => {
 		            const option = document.createElement('option');
-		            option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		            option.value = nwAuthorOptionValue(author);
 		            option.textContent = author.name;
 		            authorSelect.appendChild(option);
 		        });
@@ -11868,6 +12051,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		    const mergedNovelData = {
 		            ...novelData,
 		            ...normalizedNovelData,
+		            // GMC-1b A8/A13: a book without genre/authorStyle must not inherit the open book's (or the 'scifi' default).
+		            genre: Object.prototype.hasOwnProperty.call(normalizedNovelData, 'genre') ? normalizedNovelData.genre : '',
+		            authorStyle: Object.prototype.hasOwnProperty.call(normalizedNovelData, 'authorStyle') ? normalizedNovelData.authorStyle : '',
 		            authors: Array.isArray(normalizedNovelData.authors) ? normalizedNovelData.authors : [],
 		            characters: Array.isArray(normalizedNovelData.characters) ? normalizedNovelData.characters : [],
 		            subplots: Array.isArray(normalizedNovelData.subplots) ? normalizedNovelData.subplots : [],
@@ -11978,12 +12164,13 @@ function isSecretField(k) { const n = normalizeName(k);
 		    document.getElementById('model').value = novelData.model || 'grok-4.7';
 		    ensureModelSelected();
 		    document.getElementById('maxTokens').value = novelData.maxTokens || 6000;
-		    document.getElementById('genre').value = novelData.genre || 'scifi';
+		    // #183 GMC-1b (A8): no coercion to scifi; the stored genre string is shown verbatim (missing -> '').
+		    document.getElementById('genre').value = nwStoredString(novelData.genre);
 		    const authorSelect = document.getElementById('authorStyle');
 		    authorSelect.innerHTML = '';
 		    Object.values(defaultAuthors).forEach(author => {
 		        const option = document.createElement('option');
-		        option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		        option.value = nwAuthorOptionValue(author);
 		        option.textContent = author.name;
 		        authorSelect.appendChild(option);
 		    });
@@ -12000,6 +12187,8 @@ function isSecretField(k) { const n = normalizeName(k);
 		    fetchOption.textContent = 'Fetch more authors';
 		    authorSelect.appendChild(fetchOption);
 		    authorSelect.value = novelData.authorStyle || '';
+		    // #183 GMC-1b (A13): the combo keeps the stored value byte-for-byte, on-list or not.
+		    nwApplyStoryInfoCombos();
 		    document.getElementById('styleGuide').value = novelData.styleGuide || '';
 		    document.getElementById('title').value = novelData.title || '';
 		    document.getElementById('storyArc').value = novelData.storyArc || '';
@@ -16614,7 +16803,8 @@ function isSecretField(k) { const n = normalizeName(k);
 	       novelData.setting = document.getElementById('setting').value;
 	       novelData.numChapters = parseInt(document.getElementById('numChapters').value);
 	       novelData.chapterLength = parseInt(document.getElementById('chapterLength').value);
-	       novelData.authorStyle = document.getElementById('authorStyle').value;
+	       novelData.authorStyle = nwCollectAuthorStyle();
+	       nwCollectGenreSpec();
 	       novelData.styleGuide = document.getElementById('styleGuide').value;
 	       novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 	           ? nwCollectCharactersFromDom()
@@ -16753,6 +16943,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		    document.getElementById('maxTokens').value = '6000';
 		    document.getElementById('genre').value = 'scifi';
 		    document.getElementById('authorStyle').value = '';
+		    if (document.getElementById('subGenre')) document.getElementById('subGenre').value = '';
+		    if (document.getElementById('authorStyleText')) document.getElementById('authorStyleText').value = '';
+		    nwRefreshSubGenreSuggest();
 		    document.getElementById('styleGuide').value = '';
 		    document.getElementById('title').value = '';
 		    document.getElementById('storyArc').value = '';
