@@ -277,8 +277,15 @@ for (const f of ['requestlog-object.json', 'requestlog-array-bookeditor.json']) 
   o.novelData.requestLog.nestHolder = { ['p' + CANARY]: 'nested' };
   const a = readJson(`${F21}/requestlog-array-bookeditor.json`);
   a.novelData.requestLog[0][CANARY] = 'array-entry';
-  for (const [label, doc] of [['top-level+nested name (object)', o], ['array-entry name (BookEditor array)', a]]) {
+  // Engineering: full-width and ZWSP-split names, both shapes. FW = every ASCII char of the canary in full-width form.
+  const FW = [...CANARY].map((ch) => (ch >= '!' && ch <= '~') ? String.fromCharCode(ch.charCodeAt(0) + 0xFEE0) : ch).join('');
+  const ZW = CANARY.replace('-', '-\u200B').replace('i', 'i\u200B');
+  const of = readJson(`${F21}/requestlog-object.json`); of.novelData.requestLog[FW] = 'fw'; of.novelData.requestLog.nestHolder = { [ZW]: 'zw' };
+  const af = readJson(`${F21}/requestlog-array-bookeditor.json`); af.novelData.requestLog[0][FW] = 'fw'; af.novelData.requestLog[0].nest = { [ZW]: 'zw' };
+  for (const [label, doc] of [['top-level+nested name (object)', o], ['array-entry name (BookEditor array)', a], ['full-width top + ZWSP nested name (object)', of], ['full-width + ZWSP nested name (array)', af]]) {
     const r = await roundTrip(doc);
+    const storage = await page.evaluate(() => JSON.stringify(Object.assign({}, localStorage)) + JSON.stringify(Object.assign({}, sessionStorage)));
+    row(`B1 name ...${LAST4}: ${label} not in localStorage/autosave mirror`, leaks(storage).length === 0, leaks(storage).join(','));
     row(`B1 name ...${LAST4}: ${label} imports`, r.imp.ok, JSON.stringify(r.imp));
     row(`B1 name ...${LAST4}: ${label} not in memory after import`, leaks(r.rl || '').length === 0, leaks(r.rl || '').join(','));
     row(`B1 name ...${LAST4}: ${label} not in export`, r.out && leaks(r.out).length === 0, leaks(r.out || '').join(','));
