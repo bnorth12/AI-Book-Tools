@@ -3285,11 +3285,15 @@ let activeAICallCount = 0;
 				}
 				if (Array.isArray(nd.characters)) {
 					var takenChars = new Set(nd.characters.map(function (c) { return c && c.id; }).filter(Boolean));
+					var seenChars = new Set();
 					nd.characters.forEach(function (c) {
 						if (!c || typeof c !== 'object') return;
+						// #183 GMC-1a (N1): a duplicate id on import keeps the first holder; later holders get a fresh id.
+						if (c.id && seenChars.has(String(c.id))) c.id = '';
+						if (c.id) seenChars.add(String(c.id));
 						if (!c.id) {
 							c.id = nwCharacterId(c.name, takenChars);
-							takenChars.add(c.id);
+							takenChars.add(c.id); seenChars.add(c.id);
 						}
 					});
 				}
@@ -3381,6 +3385,19 @@ let activeAICallCount = 0;
 			}
 		}
 
+		// #183 GMC-1a (B1): ids are minted when a card is created or filled (addCharacter, suggest, enrich).
+		function nwEnsureCardCharId(div, name) {
+			if (!div || !div.getAttribute) return null;
+			var cur = div.getAttribute('data-char-id');
+			if (cur) return cur;
+			var taken = new Set((Array.isArray(novelData.characters) ? novelData.characters : []).map(function (p) { return p && p.id; }).filter(Boolean).map(String));
+			var list = document.getElementById('characterList');
+			if (list) Array.from(list.getElementsByClassName('character')).forEach(function (d) { var v = d.getAttribute('data-char-id'); if (v) taken.add(v); });
+			var id = nwCharacterId(name || '', taken);
+			div.setAttribute('data-char-id', id);
+			return id;
+		}
+
 		function nwCollectCharactersFromDom() {
 			var charList = document.getElementById('characterList');
 			if (!charList) return Array.isArray(novelData.characters) ? novelData.characters.slice() : [];
@@ -3388,17 +3405,38 @@ let activeAICallCount = 0;
 			var nwCards = Array.from(charList.getElementsByClassName('character'));
 			var nwCardId = function (c) { var v = c && c.getAttribute ? c.getAttribute('data-char-id') : (c && c.dataset ? c.dataset.charId : null); return v == null || v === '' ? null : String(v); };
 			// #183 GMC-1a: merge by id when the cards carry ids; fall back to index only when ids are absent (R-MIDCARD, R-DUPNAME).
-			var nwById = nwCards.some(function (c) { return nwCardId(c) != null; });
+			// #183 GMC-1a (B1): a card with data-char-id merges with the stored record of that id. A card without an id
+			// takes the stored record at its position ONLY when that record has no id claimed by another card and the
+			// names match; otherwise it collects only its own DOM fields under a fresh id, so another character's
+			// hidden fields can never land on it (and no stored record is overwritten with an empty one).
+			var nwCardIds = new Set(nwCards.map(nwCardId).filter(function (v) { return v != null; }));
+			var nwTaken = new Set(nwPrevChars.map(function (p) { return p && p.id != null ? String(p.id) : null; }).filter(Boolean));
+			nwCardIds.forEach(function (v) { nwTaken.add(v); });
+			var nwNameOf = function (c) { var el = c.querySelector && c.querySelector('.charName'); return String((el && el.value) || '').trim().toLowerCase(); };
 			return nwCards.map(function (c, i) {
-				var existing;
-				if (nwById) {
-					var cid = nwCardId(c);
-					existing = (cid != null && nwPrevChars.find(function (p) { return p && p.id != null && String(p.id) === cid; })) || {};
-				} else existing = nwPrevChars[i] || {};
+				var existing = null;
+				var cid = nwCardId(c);
+				if (cid != null) existing = nwPrevChars.find(function (p) { return p && p.id != null && String(p.id) === cid; }) || null;
+				if (!existing) {
+					// No stored record carries this card's id (an id-less card, or one minted at add/suggest whose record was
+					// written by position before it got the id): take the record at this position only if it has no id
+					// of its own and the names match.
+					var pos = nwPrevChars[i];
+					var nm = nwNameOf(c);
+					if (pos && nm && (pos.id == null || pos.id === '' || (cid == null && !nwCardIds.has(String(pos.id)))) && String(pos.name || '').trim().toLowerCase() === nm) existing = pos;
+				}
+				if (!existing) existing = {};
+				var newId = cid != null ? cid : (existing.id != null && existing.id !== '' ? String(existing.id) : null);
+				if (newId == null && typeof nwCharacterId === 'function') {
+					var nmEl = c.querySelector && c.querySelector('.charName');
+					newId = nwCharacterId((nmEl && nmEl.value) || '', nwTaken); nwTaken.add(newId);
+				}
+				if (newId != null && cid == null && c.setAttribute) c.setAttribute('data-char-id', newId);
 				var domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 				var domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 				var domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
 				var merged = Object.assign({}, existing);
+				if (newId != null && (merged.id == null || merged.id === '')) merged.id = newId;
 				if (domName) merged.name = domName;
 				else if (!nwHasOwn(merged, 'name')) merged.name = existing.name || '';
 				if (domBack) merged.backstory = domBack;
@@ -5278,6 +5316,7 @@ const genre = document.getElementById('genre').value;
 		                div.querySelector('.charName').value.trim().toLowerCase() === (char.name || '').trim().toLowerCase()
 		            );
 		            if (matchDiv) {
+		                if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(matchDiv, char.name || '');
 		                matchDiv.querySelector('.charBackstory').value = char.backstory || '';
 		                matchDiv.querySelector('.charArc').value = char.arc || '';
 		            } else {
@@ -5295,6 +5334,7 @@ const genre = document.getElementById('genre').value;
 		        unmatchedNewChars.forEach((char, i) => {
 		            if (i < blankDivs.length) {
 		                const div = blankDivs[i];
+		                if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, char.name || '');
 		                div.querySelector('.charName').value = char.name || '';
 		                div.querySelector('.charBackstory').value = char.backstory || '';
 		                div.querySelector('.charArc').value = char.arc || '';
@@ -5309,7 +5349,7 @@ const genre = document.getElementById('genre').value;
 		        novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 		            ? nwCollectCharactersFromDom()
 		            : Array.from(charList.getElementsByClassName('character')).map((c, i) => {
-		            const existing = novelData.characters[i] || {};
+		            const existing = {}; /* #183 F2: never borrow another character's record by position */
 		            const domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 		            const domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 		            const domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
@@ -5423,7 +5463,7 @@ const genre = document.getElementById('genre').value;
 		        novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 		            ? nwCollectCharactersFromDom()
 		            : Array.from(charList.getElementsByClassName('character')).map((c, i) => {
-		            const existing = novelData.characters[i] || {};
+		            const existing = {}; /* #183 F2: never borrow another character's record by position */
 		            const domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 		            const domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 		            const domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
@@ -5599,6 +5639,10 @@ const messages = [
 		    if (typeof nwRefuseAiIfLocked === 'function' && nwRefuseAiIfLocked('Enrich Characters')) return;
 		    if (typeof window !== 'undefined') window.__activeSkillId = 'tab2.enrichCharacters';
 		    collectData();
+		    if (Array.isArray(novelData.characters)) {
+		        const __taken = new Set(novelData.characters.map((c) => c && c.id).filter(Boolean).map(String));
+		        novelData.characters.forEach((c) => { if (c && typeof c === 'object' && (c.id == null || c.id === '')) { c.id = nwCharacterId(c.name || '', __taken); __taken.add(c.id); } });
+		    }
 		    if (!novelData.characters || !novelData.characters.length) {
 		        alert('No characters to enrich. Run Suggest Characters (Pass0 invent) first.');
 		        return;
@@ -5691,8 +5735,9 @@ const messages = [
 		    if (charList) {
 		        const charDivs = Array.from(charList.getElementsByClassName('character'));
 		        novelData.characters.forEach((char, i) => {
-		            if (i >= charDivs.length) return;
-		            const div = charDivs[i];
+		            // #183 GMC-1a (F2): write back to the card carrying this character's id; position only for id-less cards.
+		            let div = (char && char.id != null) ? charDivs.find((d) => d.getAttribute('data-char-id') === String(char.id)) : null;
+		            if (!div) { if (i >= charDivs.length || charDivs[i].getAttribute('data-char-id')) return; div = charDivs[i]; if (char && char.id != null) div.setAttribute('data-char-id', String(char.id)); }
 		            const nameEl = div.querySelector('.charName');
 		            const bsEl = div.querySelector('.charBackstory');
 		            const arcEl = div.querySelector('.charArc');
@@ -16362,6 +16407,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		        <label>Arc:</label><textarea class="charArc" placeholder="e.g., development path"></textarea>
 		    `;
 		    charList.appendChild(div);
+			if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, '');
 			const numCharactersInput = document.getElementById('numCharacters');
 			numCharactersInput.value = String((parseInt(numCharactersInput.value || '0', 10) || 0) + 1);
 			updateCharacterCounter();
@@ -16397,6 +16443,7 @@ function isSecretField(k) { const n = normalizeName(k);
 			return list.length;
 		}
 		window.renderCharacters = renderCharacters;
+		window.nwEnsureCardCharId = nwEnsureCardCharId;
 
 		function runCastSyncSmoke() {
 			const el = document.getElementById('tokenCostSmokeResult') || document.getElementById('c1SmokeResult');
@@ -16534,7 +16581,7 @@ function isSecretField(k) { const n = normalizeName(k);
 	       novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 	           ? nwCollectCharactersFromDom()
 	           : Array.from(document.getElementsByClassName('character')).map((c, i) => {
-	           const existing = novelData.characters[i] || {};
+	           const existing = {}; /* #183 F2: never borrow another character's record by position */
 	           const domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 	           const domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 	           const domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';

@@ -217,16 +217,21 @@ row('G-INDEX', '[guard] id-less cards still merge by index (legacy books)', () =
 
 // ---------------- browser rows: obligations (a) and (b) ----------------
 const browser = await chromium.launch();
-const pageErrors = [];
+const pageErrors = [];          // every page's errors, tagged by page
+const pageErrorLog = [];        // [{ page, errors }] reset per page (F1)
+let pageSeq = 0;
 async function openPage() {
   const page = await browser.newPage();
-  page.on('pageerror', (e) => pageErrors.push(String(e && e.message || e)));
+  const mine = { page: ++pageSeq, errors: [] }; pageErrorLog.push(mine);
+  page.on('pageerror', (e) => mine.errors.push(String(e && e.message || e) + ' @' + String(e && e.stack || '').split('\n').slice(1, 4).map((l) => l.trim().replace(/file:.*\//, '')).join(' / ')));
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   await page.route('**/*', (route) => (/^https?:/i.test(route.request().url()) ? route.abort('blockedbyclient') : route.continue()));
   await page.goto(pathToFileURL(HTML_PATH).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => typeof normalizeImportedSessionData === 'function' && typeof exportSession === 'function' && typeof nwMigrateSession === 'function', null, { timeout: 30000 });
   await page.evaluate(() => {
     window.callAI = async function () { throw new Error('GMC1 smoke: callAI must not run here'); };
+    // F1: let applySessionDataToUI's rAF tails (chapter panes read novelData.chapters[i]) finish before novelData is swapped.
+    window.__gmcSettle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))));
     window.confirm = () => true; window.alert = () => {}; window.prompt = () => null;
     const realCOU = URL.createObjectURL;
     window.__gmcExports = [];
@@ -246,6 +251,7 @@ async function roundTrip(page, env) {
       const n = normalizeImportedSessionData(JSON.parse(JSON.stringify(e)));
       novelData = nwMigrateSession(n.novelData);
       applySessionDataToUI();
+      await window.__gmcSettle();
       window.__gmcExports.length = 0;
       exportSession();
       const t = await window.__gmcExports[window.__gmcExports.length - 1].text();
@@ -269,7 +275,8 @@ async function roundTrip(page, env) {
     }
   }
   // Real DOM: renderCharacters writes data-char-id; deleting the middle card keeps each character's own hidden keys.
-  const dom = await page.evaluate(() => {
+  const dom = await page.evaluate(async () => {
+    await window.__gmcSettle();
     Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
     novelData.characters = [{ id: 'c_a', name: 'Ana', backstory: 'b', arc: 'a', goal: 'ga' }, { id: 'c_b', name: 'Ben', backstory: 'b', arc: 'a', goal: 'gb' }, { id: 'c_c', name: 'Cy', backstory: 'b', arc: 'a', goal: 'gc', stakes: ' sc ' }];
     renderCharacters();
@@ -281,6 +288,75 @@ async function roundTrip(page, env) {
   });
   check('R-DOM-E2E', 'real Tab 2 DOM: cards carry data-char-id; deleting the middle card keeps Cy\'s own id/goal/stakes', JSON.stringify(dom.ids) === '["c_a","c_b","c_c"]' && dom.out.length === 2 && dom.out[1].id === 'c_c' && dom.out[1].goal === 'gc' && dom.out[1].stakes === ' sc ', JSON.stringify(dom));
   await page.close();
+}
+
+// B1 (#183 review): mixed id / id-less cards through the real Tab 2 producers, then save and delete-middle.
+async function mixedIdFlow() {
+  const page = await openPage();
+  const r = await page.evaluate(async () => {
+    const words = (n, w) => Array.from({ length: n }, (_, i) => w + i).join(' ');
+    window.alert = () => {};
+    window.callAI = async function (messages) {
+      const u = String((messages && messages[1] && messages[1].content) || '');
+      if (/Enrich \(densify\)/.test(u)) {
+        return { characters: novelData.characters.map((c) => ({ name: c.name, backstory: words(260, 'eb'), arc: words(210, 'ea') })) };
+      }
+      return { characters: [{ name: 'Dee', backstory: words(220, 'db'), arc: words(160, 'da') }] };
+    };
+    await window.__gmcSettle();
+    nwSetOpaqueRng(nwSeededRng(0x183f0001));
+    Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
+    const n = normalizeImportedSessionData({ schemaVersion: '1.0', sourceTool: 'NovelWriter', novelData: { title: 'Mixed', genre: 'Fantasy', numChapters: 3, characters: [
+      { id: 'c_a', name: 'Ana', backstory: 'ba', arc: 'aa', goal: 'ga', role: 'lead' },
+      { id: 'c_b', name: 'Ben', backstory: 'bb', arc: 'ab', flaw: 'fb' },
+      { id: 'c_c', name: 'Cy', backstory: 'bc', arc: 'ac', obstacle: 'oc', stakes: ' sc ' }] } });
+    Object.assign(novelData, nwMigrateSession(n.novelData)); novelData.kbEnabled = false;
+    applySessionDataToUI();
+    await window.__gmcSettle();
+    const log = [];
+    try { addCharacter(); } catch (e) { log.push('add:' + e.message); }
+    const cardsAfterAdd = Array.from(document.querySelectorAll('#characterList .character'));
+    log.push('addId=' + (cardsAfterAdd[3] && cardsAfterAdd[3].getAttribute('data-char-id')));
+    try { await suggestCharacters(); } catch (e) { log.push('suggest:' + String(e.message).slice(0, 60)); }
+    const deeIdx = novelData.characters.findIndex((c) => c && c.name === 'Dee');
+    const dee = novelData.characters[deeIdx];
+    const upd = dee && dee.id && typeof nwCharacterGmcUpdate === 'function' ? nwCharacterGmcUpdate(dee.id, { goal: 'gd' }, 'test') : null;
+    if (!upd || !upd.ok) { if (dee) dee.goal = 'gd'; log.push('gmcUpdate=' + JSON.stringify(upd)); }
+    try { await enrichCharacters(); } catch (e) { log.push('enrich:' + String(e.message).slice(0, 60)); }
+    collectData();
+    const ex = []; const c0 = URL.createObjectURL; URL.createObjectURL = function (x) { ex.push(x); return c0.call(URL, x); };
+    const clk = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () {};
+    try { exportSession(); } finally { URL.createObjectURL = c0; HTMLAnchorElement.prototype.click = clk; }
+    const saved = ex[0] ? JSON.parse(await ex[0].text()).novelData.characters : null;
+    const cards = Array.from(document.querySelectorAll('#characterList .character'));
+    const ben = cards.find((c) => c.querySelector('.charName').value === 'Ben');
+    if (ben) ben.remove();
+    collectData();
+    const pick = (a) => (a || []).map((c) => ({ id: c.id, name: c.name, goal: c.goal, flaw: c.flaw, obstacle: c.obstacle, stakes: c.stakes, role: c.role }));
+    await window.__gmcSettle();
+    return { log, saved: pick(saved), after: pick(novelData.characters) };
+  });
+  await page.close();
+  return r;
+}
+
+// Legacy card without data-char-id: position match only when the name also matches; never an empty record.
+async function legacyPosFlow() {
+  const page = await openPage();
+  const r = await page.evaluate(async () => {
+    await window.__gmcSettle();
+    Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
+    novelData.characters = [{ id: 'c_a', name: 'Ana', backstory: 'b', arc: 'a', goal: 'ga' }, { id: 'c_b', name: 'Ben', backstory: 'b', arc: 'a', flaw: 'fb' }, { id: 'c_c', name: 'Cy', backstory: 'b', arc: 'a', stakes: 'sc' }];
+    renderCharacters();
+    const cards = document.querySelectorAll('#characterList .character');
+    cards[1].removeAttribute('data-char-id');               // legacy card, same name at same position
+    cards[2].removeAttribute('data-char-id');               // legacy card, renamed
+    cards[2].querySelector('.charName').value = 'Zed';
+    const out = nwCollectCharactersFromDom();
+    return out.map((c) => ({ id: c.id, name: c.name, goal: c.goal, flaw: c.flaw, stakes: c.stakes }));
+  });
+  await page.close();
+  return r;
 }
 
 // (b) prompt capture with a stubbed callAI, scorer OFF and ON; blank and GMC-filled fixtures.
@@ -299,8 +375,11 @@ async function capturePrompts(books, scorer) {
       Object.assign(novelData, nwMigrateSession(n.novelData)); novelData.kbEnabled = false;
       applySessionDataToUI();
     };
+    // F1: the step is awaited to completion, then two animation frames + a macrotask drain its rAF/timer tails
+    // before the next apply() swaps novelData.
+    const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))));
     const steps = [];
-    const run = async (book, name, fn) => { apply(book.nd); const before = calls.length; let err = ''; try { await Promise.race([fn(), new Promise((r) => setTimeout(r, 4000))]); } catch (e) { err = String(e && e.message || e).slice(0, 80); } steps.push({ book: book.id, name, n: calls.length - before, err }); };
+    const run = async (book, name, fn) => { apply(book.nd); const before = calls.length; let err = ''; try { await fn(); } catch (e) { err = String(e && e.message || e).slice(0, 80); } await settle(); steps.push({ book: book.id, name, n: calls.length - before, err }); };
     for (const book of books) {
       // producers (Tab 2 / Tab 3) and consumers (outline, chapter, scorer)
       await run(book, 'suggestCharacters', () => suggestCharacters());
@@ -341,8 +420,75 @@ async function capturePrompts(books, scorer) {
     }
   }
 }
+{
+  let m; try { m = await mixedIdFlow(); } catch (e) { m = { log: ['ERR ' + e.message], saved: null, after: [] }; }
+  const by = (a, nm) => (a || []).find((c) => c.name === nm) || {};
+  const okRec = (a, withBen) => {
+    const A = by(a, 'Ana'), B = by(a, 'Ben'), C = by(a, 'Cy'), D = by(a, 'Dee');
+    return A.id === 'c_a' && A.goal === 'ga' && A.role === 'lead' && C.id === 'c_c' && C.obstacle === 'oc' && C.stakes === ' sc ' &&
+      D.goal === 'gd' && typeof D.id === 'string' && D.id !== '' && !['c_a', 'c_b', 'c_c'].includes(D.id) &&
+      !A.flaw && !C.goal && !D.flaw && !D.stakes &&
+      (withBen ? (B.id === 'c_b' && B.flaw === 'fb' && !B.goal) : !(a || []).some((c) => c.name === 'Ben')) &&
+      new Set((a || []).map((c) => c.id)).size === (a || []).length;
+  };
+  const ids = (a) => (a || []).map((c) => c.id + ':' + c.name).join(',');
+  check('R-MIXED-ID', 'load -> addCharacter -> suggest -> enrich -> collect -> save: no hidden field lost, each record on its own character (id cards + new card)', m.saved && m.saved.length === 4 && okRec(m.saved, true), JSON.stringify(m).slice(0, 700));
+  check('R-MIXED-ID-DEL', 'then delete the middle card (Ben) -> collect: Ben gone, Ana/Cy/Dee keep their own ids and hidden fields', m.after.length === 3 && okRec(m.after, false), ids(m.after) + ' ' + JSON.stringify(m.after).slice(0, 500));
+  check('R-ADD-ID', 'addCharacter mints a data-char-id on the new card', m.log.some((l) => /^addId=\S+/.test(l) && l !== 'addId=null'), m.log.join(' | '));
+  let L; try { L = await legacyPosFlow(); } catch (e) { L = [{ err: e.message }]; }
+  check('R-LEGACY-POS', 'id-less card: same name at same position keeps its record; renamed id-less card gets a fresh record (no hidden keys, no empty write)',
+    L.length === 3 && L[0].id === 'c_a' && L[0].goal === 'ga' && L[1].id === 'c_b' && L[1].flaw === 'fb' && L[2].name === 'Zed' && L[2].id && L[2].id !== 'c_c' && !L[2].stakes, JSON.stringify(L));
+}
+{
+  // Engineering repro (/workspace/reviews/i183-gmc1a-eng-b1-repro.mjs), as a row.
+  const page = await openPage();
+  const r = await page.evaluate(async () => {
+    await window.__gmcSettle();
+    Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
+    const n = normalizeImportedSessionData({ schemaVersion: '1.0', sourceTool: 'NovelWriter', novelData: { characters: [{ name: 'Ana', backstory: 'b', arc: 'a', goal: 'ga', flaw: 'fa' }, { name: 'Ben', backstory: 'b', arc: 'a', goal: 'gb' }] } });
+    Object.assign(novelData, nwMigrateSession(n.novelData)); applySessionDataToUI(); renderCharacters();
+    await window.__gmcSettle();
+    addCharacter();
+    const cards = document.querySelectorAll('#characterList .character');
+    cards[cards.length - 1].querySelector('.charName').value = 'Cy';
+    novelData.characters[2] = { name: 'Cy', backstory: '', arc: '', goal: 'gc', flaw: 'fc', stakes: 'sc' };
+    return nwCollectCharactersFromDom().map((c) => c && ({ id: c.id, name: c.name, goal: c.goal, flaw: c.flaw, stakes: c.stakes }));
+  });
+  check('R-ENG-B1', 'Engineering repro: Ana/Ben (ids) + addCharacter Cy with goal/flaw/stakes stored at index 2 -> collect keeps gc/fc/sc', r.length === 3 && r[0].goal === 'ga' && r[0].flaw === 'fa' && r[1].goal === 'gb' && r[2].name === 'Cy' && r[2].goal === 'gc' && r[2].flaw === 'fc' && r[2].stakes === 'sc', JSON.stringify(r));
+  // delete-middle + rename an id-less card: no field may cross between characters.
+  const x = await page.evaluate(async () => {
+    await window.__gmcSettle();
+    Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
+    novelData.characters = [{ id: 'c_a', name: 'Ana', backstory: 'b', arc: 'a', goal: 'ga' }, { id: 'c_b', name: 'Ben', backstory: 'b', arc: 'a', flaw: 'fb' }, { id: 'c_c', name: 'Cy', backstory: 'b', arc: 'a', stakes: 'sc' }, { id: 'c_d', name: 'Dee', backstory: 'b', arc: 'a', obstacle: 'od' }];
+    renderCharacters();
+    let cards = document.querySelectorAll('#characterList .character');
+    cards[1].remove();                                       // delete middle (Ben)
+    cards = document.querySelectorAll('#characterList .character');
+    cards[1].removeAttribute('data-char-id');                // Cy's card is now id-less, at Ben's old index 1 ...
+    cards[1].querySelector('.charName').value = 'Cyrus';     // ... and renamed
+    return nwCollectCharactersFromDom().map((c) => ({ id: c.id, name: c.name, goal: c.goal, flaw: c.flaw, stakes: c.stakes, obstacle: c.obstacle }));
+  });
+  const own = { Ana: ['goal', 'ga'], Dee: ['obstacle', 'od'] };
+  const crossed = x.some((c) => ['goal', 'flaw', 'stakes', 'obstacle'].some((k) => c[k] != null && !(own[c.name] && own[c.name][0] === k && own[c.name][1] === c[k])));
+  check('R-NO-CROSS', 'delete middle card, rename an id-less card, collect: no hidden field crosses to another character', x.length === 3 && !crossed && x[0].goal === 'ga' && x[2].obstacle === 'od' && x[1].name === 'Cyrus' && !!x[1].id && !['c_a', 'c_b', 'c_d'].includes(x[1].id), JSON.stringify(x));
+  // N1: duplicate ids on import.
+  const d = await page.evaluate(async () => {
+    await window.__gmcSettle();
+    Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
+    const n = normalizeImportedSessionData({ schemaVersion: '1.0', sourceTool: 'NovelWriter', novelData: { characters: [{ id: 'dup', name: 'Ana', backstory: 'b', arc: 'a', goal: 'ga' }, { id: 'dup', name: 'Ben', backstory: 'b', arc: 'a', flaw: 'fb' }] } });
+    Object.assign(novelData, nwMigrateSession(n.novelData)); applySessionDataToUI();
+    await window.__gmcSettle();
+    const ids = novelData.characters.map((c) => c.id);
+    collectData();
+    await window.__gmcSettle();
+    return { ids, out: novelData.characters.map((c) => ({ id: c.id, name: c.name, goal: c.goal, flaw: c.flaw })) };
+  });
+  check('R-DUP-ID', 'import with duplicate character ids: first keeps it, second gets a fresh id; collect keeps each record on its own character', d.ids.length === 2 && d.ids[0] === 'dup' && !!d.ids[1] && d.ids[1] !== 'dup' && d.out[0].goal === 'ga' && !d.out[0].flaw && d.out[1].flaw === 'fb' && !d.out[1].goal && d.out[1].name === 'Ben', JSON.stringify(d));
+  await page.close();
+}
 await browser.close();
-check('PAGE', 'no page errors', pageErrors.length === 0, pageErrors.slice(0, 5).join(' | '));
+pageErrorLog.forEach((p) => p.errors.forEach((e) => pageErrors.push('page' + p.page + ': ' + e)));
+check('PAGE', 'no page errors (collected per page)', pageErrors.length === 0, pageErrors.slice(0, 5).join(' | '));
 
 const fails = checks.filter((c) => !c.ok);
 console.log(`NW GMC-1a smoke (${HTML_PATH})`);
