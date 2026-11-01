@@ -16,6 +16,8 @@ const F20 = path.join(ROOT, 'schema', 'fixtures', 'story-core-2.0');
 const F21 = path.join(ROOT, 'schema', 'fixtures', 'story-core-2.1');
 // sha256 of schema/story-core-2.0.json at main 758b44d. 2.0 is frozen; 2.1 is a new file.
 const S20_SHA256 = '0c9b7b9406fcf9ff16a7fe1e3c08ad3fe867d875ac16901cf2fefea89aafe9d9';
+// sha256 of schema/story-core-2.1.json at nw/i181 f389bc6 (#181). Pinned like 2.0; any 2.1 change must update this pin.
+const S21_SHA256 = 'a4609456d8bc14b160b8249e23e1210309ac5256c1a4137e10799ed389bf87e6';
 
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const clone = (v) => structuredClone(v);
@@ -57,6 +59,10 @@ const declaredNames = (node, out = new Set()) => {
 
 test('SC21-00 story-core-2.0.json is untouched (sha256 at main 758b44d)', () => {
   assert.equal(createHash('sha256').update(fs.readFileSync(S20_PATH)).digest('hex'), S20_SHA256);
+});
+
+test('SC21-00b story-core-2.1.json matches its pin (sha256 at nw/i181 f389bc6)', () => {
+  assert.equal(createHash('sha256').update(fs.readFileSync(S21_PATH)).digest('hex'), S21_SHA256);
 });
 
 test('SC21-01 2.1 meta-validates and compiles under Ajv2020 strict; $id/title/schemaVersion bumped', () => {
