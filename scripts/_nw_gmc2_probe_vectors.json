@@ -1,0 +1,20 @@
+{
+  "schema": "nw-gmc2-probe-vectors/1",
+  "purpose": "Shared, tool-neutral F2 straddle probe vectors for #183 GMC-2 (NovelWriter) and its HBF mirror. Data only; fake key only.",
+  "key": "xai-fakeKs1iSkey0000GmcTwoQ7z9",
+  "logLast4Only": true,
+  "leakRule": "LEAK if the folded+whitespace-stripped output contains ANY substring of the folded key of length >= minLeakChars.",
+  "minLeakChars": 6,
+  "padRule": "pad(o) = first o code points of padText repeated; value = prefix + pad(o) + key + suffix.",
+  "padText": "lorem ipsum dolor sit amet ",
+  "sweepRule": "For each row, plant at EVERY offset o in [0, cut + keyLength + slack] step 1 (inclusive). A tool applies its own cut and prefix; rows here name NovelWriter's.",
+  "slack": 8,
+  "rows": [
+    { "id": "STRADDLE-STYLEGUIDE-DIGEST", "site": "digestStyleGuide", "field": "styleGuide", "cut": 400, "prefix": "", "suffix": " tail words." },
+    { "id": "STRADDLE-BINDER-STYLEGUIDE-280", "site": "skillBindValue:styleGuideDigest", "field": "styleGuide", "cut": 280, "prefix": "", "suffix": " tail words." },
+    { "id": "STRADDLE-BINDER-STYLEGUIDE-240", "site": "skillBindValue:styleGuideDigest", "field": "styleGuide", "cut": 240, "prefix": "", "suffix": " tail words." },
+    { "id": "STRADDLE-PRESSURE-POINT", "site": "nwPressurePointLine", "field": "pressurePoint.text", "cut": 200, "prefix": "", "suffix": " tail words." },
+    { "id": "STRADDLE-GMC", "site": "digestCharacter:gmc", "field": "characters[0].goal", "cut": 200, "prefix": "want: ", "suffix": " tail words." },
+    { "id": "STRADDLE-ECHO", "site": "digestSubplots:echo", "field": "subplotsMeta[0].echoes.note", "cut": 100, "prefix": "complicates obstacle: ", "suffix": " tail words." }
+  ]
+}

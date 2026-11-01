@@ -24,6 +24,8 @@ const PINS = {
   styleBlank: 'a42592663f5e877b6296165cec1623b19f0a973d7974a9efd1e911a90e5e8964',
   // captured on GMC-2 head: genre '' book (F4, no "a  novel").
   noGenre: '19b7e744fcabe51694dc64b927cc8bd629282e8e0787dc9cd25bef55c20b635c',
+  // fix-1 (5): captured on GMC-2 head: style-blank `update` step (ce4917fa bytes minus the two A4 default-author lines).
+  styleBlankUpdate: 'feef96c9cb6258bac9f7d9c1e45f63faaeb66ec1c09f4c66264401596f56ae8d',
 };
 const checks = [];
 const check = (id, name, ok, detail) => checks.push({ id, name, ok: !!ok, detail: ok ? '' : String(detail == null ? '' : detail).slice(0, 600) });
@@ -87,10 +89,19 @@ async function openPage() {
         },
         chapter: () => { const g = window.scoreGenerateChapterGate; window.scoreGenerateChapterGate = () => ({ passed: true, chapter: 1, failures: [], shown: [], more: 0, beat: { failures: [] }, message: '' });
           return Promise.resolve(generateChapter(1, {})).finally(() => { window.scoreGenerateChapterGate = g; }); },
+        // fix-1 (b): every other producer that reads genre / title / styleGuide (enumerated in gmc2-note.md).
+        generalPlot: () => suggestGeneralPlot(), setting: () => suggestSetting(), scrapeBookInfo: () => scrapeBookInfoForCharacters(),
+        refineCharacters: () => refineCharacters(), novelOutlines: () => generateNovelOutlines(), blueprints: () => enrichChapterBlueprints(),
+        audit: () => runChapterContinuityAudit(1, {}), bookImprovements: () => suggestBookImprovements(),
+        breakdown: () => { novelData.bookImprovementsWithStatus = [{ text: 'Tighten chapter 1.', status: 'To Incorporate' }]; if (typeof renderBookImprovements === 'function') try { renderBookImprovements(); } catch (e) {} return breakdownImprovement(0); },
+        incorporateOutlines: () => { const el = document.getElementById('outlineImprovements'); if (el) el.value = 'Name the clock in chapter 1.'; return incorporateOutlineSuggestions(); },
+        integrate: () => { novelData.chapters = ['Chapter one text.']; novelData.bookImprovementsWithStatus = [{ text: 'Tighten chapter 1.', status: 'To Incorporate', breakdown: { chapters: { 'Chapter 1': 'Name the clock.' }, chapterOutlines: {}, novelOutlines: '' } }]; return integrateBreakdownSuggestions(); },
+        updateChapter: () => { novelData.chapters = ['Chapter one text.']; ['chapterText1', 'chapterImprovementText1'].forEach((id) => { if (!document.getElementById(id)) { const t = document.createElement('textarea'); t.id = id; t.style.display = 'none'; document.body.appendChild(t); } }); return updateChapter(1, {}); },
+        storyInfo: () => suggestStoryInfo(), fetchAuthors: () => fetchAuthors(),
       };
       for (const s of names) {
         window.__apply(nd, key); const before = window.__cap.length; let err = '';
-        const stored = () => ({ styleGuide: novelData.styleGuide, genre: novelData.genre, authorStyle: novelData.authorStyle });
+        const stored = () => ({ styleGuide: novelData.styleGuide, genre: novelData.genre, authorStyle: novelData.authorStyle, title: novelData.title });
         const s0 = JSON.stringify(stored());
         try { await steps[s](); } catch (e) { err = String(e && e.message || e).slice(0, 80); }
         await settle();
@@ -102,6 +113,8 @@ async function openPage() {
   return page;
 }
 const ALL = ['suggestStoryArc', 'suggestCharacters', 'enrichCharacters', 'suggestSubplots', 'enrichSubplots', 'outline', 'update', 'chapter'];
+const EXTRA = ['generalPlot', 'setting', 'scrapeBookInfo', 'refineCharacters', 'novelOutlines', 'blueprints', 'audit', 'bookImprovements', 'breakdown', 'incorporateOutlines', 'integrate', 'updateChapter', 'storyInfo', 'fetchAuthors'];
+const EVERY = ALL.concat(EXTRA);
 const v0 = rj(path.join(FIX, 'nw-migration', 'v0-characters-rich.json')).input;
 const richRaw = rj(path.join(FIX, 'rich-scifi-v1', 'novelData.seed.json')); const rich = richRaw.novelData || richRaw;
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -109,6 +122,7 @@ const stripGmc = (nd) => { const x = clone(nd); x.characters = (x.characters || 
 const styleBlank = () => { const x = stripGmc(rich); x.authorStyle = ''; x.styleGuide = ''; delete x.styleProfile; return x; };
 const promptText = (res) => JSON.stringify(res.map((r) => r.calls.map((c) => c.messages)));
 const page = await openPage();
+if (process.env.NW_GMC2_PROBE) { const r = await page.evaluate(({ nd, names }) => window.__run(nd, 'xai-fakeKs1iSkey0000GmcTwoQ7z9', names), { nd: rich, names: EXTRA }); for (const x of r) console.log('PROBE', x.step, 'calls=' + x.calls.length, x.err); await browser.close(); process.exit(0); }
 const run = (nd, key, names = ALL) => page.evaluate(({ nd, key, names }) => window.__run(nd, key, names), { nd, key, names });
 
 // ---- static rows ----
@@ -121,6 +135,7 @@ const blankRes = await run(styleBlank(), '');
 await row('STYLE-BLANK-CAP', 'style-blank book: every step reaches callAI', () => { const n = blankRes.reduce((a, r) => a + r.calls.length, 0); if (n < ALL.length) return 'calls=' + n + ' ' + JSON.stringify(blankRes.map((r) => [r.step, r.calls.length, r.err])); });
 if (process.env.NW_GMC2_DUMP) (await import("node:fs")).writeFileSync(process.env.NW_GMC2_DUMP, JSON.stringify(blankRes.map((r) => ({ step: r.step, calls: r.calls })), null, 1));
 pin('STYLE-BLANK-PIN', '[pin] style-blank prompts byte-identical to ce4917fa (every step but update, whose only change is the A4 removal checked by V-R1-CAP)', 'styleBlank', sha(promptText(blankRes.filter((r) => r.step !== 'update'))));
+pin('STYLE-BLANK-UPDATE-PIN', '[pin] style-blank update step head bytes (A4 removal only)', 'styleBlankUpdate', sha(promptText(blankRes.filter((r) => r.step === 'update'))));
 // ---- V-R1 capture: updateChapterOutline with an empty style never injects the default author ----
 await row('V-R1-CAP', 'updateChapterOutline (style blank): no Neal Stephenson name or default guide in the captured prompt', () => {
   const t = promptText(blankRes.filter((r) => r.step === 'update')); if (!/Update the outline/.test(t)) return 'update prompt not captured';
@@ -162,12 +177,12 @@ const KF = fold(KEY).replace(/\s+/g, '');
 let leaks = 0, storedBad = 0, nCalls = 0;
 for (const [name, f] of VARIANTS) {
   const v = f(KEY); const nd = clone(g);
-  nd.__plant = { styleGuide: 'Short clauses. ' + v, genre: 'scifi ' + v, authorStyle: 'typed ' + v };
+  nd.__plant = { styleGuide: 'Short clauses. ' + v, genre: 'scifi ' + v, authorStyle: 'typed ' + v, title: 'Negotiated ' + v };
   nd.characters[0].goal = 'win ' + v; nd.pressurePoint.text = 'tension ' + v; nd.subplotsMeta[0].echoes.note = 'echo ' + v;
-  const res = await run(nd, KEY, ALL);
+  const res = await run(nd, KEY, EVERY);
   const t = promptText(res); const calls = res.reduce((a, r) => a + r.calls.length, 0); nCalls += calls;
   const leaked = fold(JSON.parse(JSON.stringify(t))).replace(/\\n|\\r|\s+/g, '').includes(KF) || fold(res.map((r) => r.calls.map((c) => c.messages.map((m) => m.content).join(''))).join('')).replace(/\s+/g, '').includes(KF);
-  const sb = res.filter((r) => { const a = JSON.parse(r.storedAfter), b = JSON.parse(r.storedBefore); return a.styleGuide !== b.styleGuide || a.genre !== b.genre || a.authorStyle !== b.authorStyle; }).map((r) => r.step);
+  const sb = res.filter((r) => { const a = JSON.parse(r.storedAfter), b = JSON.parse(r.storedBefore); return a.styleGuide !== b.styleGuide || a.genre !== b.genre || a.authorStyle !== b.authorStyle || a.title !== b.title; }).map((r) => r.step);
   if (leaked && !canaryLog.some((l) => l.startsWith('CTX'))) { const raw = res.map((r) => r.calls.map((c) => c.messages.map((m) => m.content).join('\n')).join('\n')).join('\n');
     const fr = fold(raw); const fj = fr.replace(/\s+/g, ''); const at = fj.indexOf(KF);
     canaryLog.push('CTX ' + name + ' near: ' + JSON.stringify(fj.slice(Math.max(0, at - 160), at).replace(new RegExp(KF, 'g'), '<KEY ' + last4(KEY) + '>'))); }
@@ -177,13 +192,61 @@ for (const [name, f] of VARIANTS) {
   canaryLog.push(`${leaked ? 'LEAK' : 'ok  '} ${name.padEnd(14)} key ${last4(KEY)} calls=${calls} stored=${sb.length ? 'CHANGED(' + sb.join(',') + ')' : 'unchanged'}`);
 }
 console.log(canaryLog.join('\n'));
-await row('F2-CANARY-31', `31-variant live-key canary in styleGuide/genre/authorStyle/digest inputs: key never in a captured prompt (${nCalls} calls)`, () => { if (VARIANTS.length !== 31) return 'variants=' + VARIANTS.length; if (nCalls < 31 * ALL.length) return 'too few calls ' + nCalls; if (leaks) return leaks + ' variant(s) leaked'; });
-await row('F2-STORED', 'stored styleGuide/genre/authorStyle unchanged after a redacted prompt', () => { if (storedBad) return storedBad + ' variant(s) changed stored values'; });
+await row('F2-CANARY-31', `31-variant live-key canary in styleGuide/genre/authorStyle/title/digest inputs across all ${EVERY.length} producers: key never in a captured prompt (${nCalls} calls)`, () => { if (VARIANTS.length !== 31) return 'variants=' + VARIANTS.length; if (nCalls < 31 * EVERY.length) return 'too few calls ' + nCalls; if (leaks) return leaks + ' variant(s) leaked'; });
+await row('F2-STORED', 'stored styleGuide/genre/authorStyle/title unchanged after a redacted prompt (vacuous on a base build that never redacts)', () => { if (storedBad) return storedBad + ' variant(s) changed stored values'; });
 {
   const nd = clone(g); nd.__plant = { styleGuide: 'Short clauses. ' + KEY.slice(0, 12) + '\n' + KEY.slice(12) };
   const res = await run(nd, KEY, ['suggestCharacters']);
   await row('F2-NEWLINE', '[red-first] key split by a newline in styleGuide never reaches the prompt', () => { const t = res[0].calls.map((c) => c.messages.map((m) => m.content).join('')).join(''); if (!res[0].calls.length) return 'no call'; if (fold(t).replace(/\s+/g, '').includes(KF)) return 'split key rejoined in prompt ' + last4(KEY); });
 }
+// ---- fix-1 per-field red-first canaries across every producer ----
+const leakSteps = (res) => res.filter((r) => fold(r.calls.map((c) => c.messages.map((m) => m.content).join('')).join('')).replace(/\s+/g, '').includes(KF)).map((r) => r.step);
+const capSteps = (res) => res.filter((r) => !r.calls.length).map((r) => r.step);
+const fieldCanary = async (id, desc, plantFn, steps, variants) => {
+  let bad = [], miss = [], n = 0;
+  for (const [name, f] of variants) { const nd = clone(g); plantFn(nd, f(KEY)); const res = await run(nd, KEY, steps); n += res.reduce((a, r) => a + r.calls.length, 0); miss = miss.concat(capSteps(res)); const l = leakSteps(res); if (l.length) { bad.push(name + ':' + l.join('/')); if (process.env.NW_GMC2_DEBUG && bad.length === 1) { const t = res.find((r) => r.step === l[0]).calls.map((c) => c.messages.map((m) => m.content).join('\n')).join('\n'); const i = fold(t).replace(/\s+/g, '').indexOf(KF); { const ft = fold(t).replace(/\s+/g, ''); console.log('DEBUG', JSON.stringify(ft.slice(Math.max(0, i - 200), i + 60))); } } } }
+  console.log(`CANARY ${id}: variants=${variants.length} steps=${steps.length} calls=${n} leaks=${bad.length} key ${last4(KEY)}`);
+  await row(id, desc + ` (${n} calls)`, () => { if (miss.length) return 'not captured: ' + [...new Set(miss)].join(','); if (bad.length) return bad.length + ' leak(s): ' + bad.slice(0, 6).join(' '); });
+  return bad.length;
+};
+const TOTAL = { };
+TOTAL.title = await fieldCanary('F2-TITLE', '[red-first] title plant (31 variants) never reaches any of the ' + EVERY.length + ' producer prompts', (nd, v) => { nd.__plant = { title: 'Negotiated ' + v }; }, EVERY, VARIANTS);
+TOTAL.b2 = await fieldCanary('B2-GENRE-PRODUCERS', '[red-first] genre plant (31 variants) never reaches integrateBreakdown / enrichChapterBlueprints prompts', (nd, v) => { nd.__plant = { genre: 'scifi ' + v }; }, ['integrate', 'blueprints'], VARIANTS);
+{
+  const nd = styleBlank(); nd.genre = ''; const res = await run(nd, '', ['integrate', 'blueprints']);
+  await row('F4-B2-NOGENRE', '[red-first] genre "": integrate has no "the  novel", blueprints has no "()"', () => { const t = promptText(res); if (capSteps(res).length) return 'not captured'; if (/the  novel/.test(t)) return '"the  novel" present'; if (/\(\)/.test(res.find((r) => r.step === 'blueprints').calls.map((c) => c.messages[1].content).join(''))) return '"()" present'; });
+}
+// backstory: pre-existing #181 surface (out of GMC-2 scope) — measured, logged, not gated.
+{
+  let bs = 0, n = 0; for (const [name, f] of VARIANTS) { const nd = clone(g); nd.characters[1].backstory = 'born ' + f(KEY); const res = await run(nd, KEY, EVERY); n += res.length; if (leakSteps(res).length) bs++; }
+  TOTAL.backstory = bs; console.log(`CANARY BACKSTORY (info, pre-existing #181 surface, not gated): ${bs}/31 variants leak key ${last4(KEY)}`);
+}
+// ---- fix-1 B1 straddle: shared vector file, full offset sweep ----
+{
+  const VEC = rj(path.join(SCRIPT_DIR, '_nw_gmc2_probe_vectors.json'));
+  if (VEC.key !== KEY) throw new Error('vector key mismatch');
+  const kf = fold(VEC.key).replace(/\s+/g, ''); const subs = new Set(); for (let i = 0; i + VEC.minLeakChars <= kf.length; i++) subs.add(kf.slice(i, i + VEC.minLeakChars));
+  const isLeak = (out) => { const o = fold(String(out)).replace(/\s+/g, ''); for (const x of subs) if (o.includes(x)) return true; return false; };
+  const pad = (o) => { let t = ''; while (Array.from(t).length < o) t += VEC.padText; return Array.from(t).slice(0, o).join(''); };
+  TOTAL.straddle = 0;
+  for (const r of VEC.rows) {
+    const max = r.cut + Array.from(VEC.key).length + VEC.slack;
+    const values = []; for (let o = 0; o <= max; o++) values.push(pad(o) + VEC.key + r.suffix);
+    const outs = await page.evaluate(({ r, values, key }) => { window.__apply({ title: 'S', genre: 'scifi' }, key); return values.map((v) => {
+      switch (r.site) {
+        case 'digestStyleGuide': return digestStyleGuide(v);
+        case 'skillBindValue:styleGuideDigest': return skillBindValue('styleGuideDigest', { novelData: { styleGuide: v }, _maxChars: r.cut });
+        case 'nwPressurePointLine': novelData.pressurePoint = { text: v }; return nwPressurePointLine();
+        case 'digestCharacter:gmc': return JSON.stringify(digestCharacter({ name: 'A', goal: v }));
+        case 'digestSubplots:echo': novelData.subplots = ['one']; novelData.subplotsMeta = [{ echoes: { part: 'obstacle', mode: 'complicates', characterIds: [], note: v } }]; return JSON.stringify(digestSubplots(novelData.subplots));
+      } return 'UNKNOWN SITE'; }); }, { r, values, key: KEY });
+    const bad = []; outs.forEach((o, i) => { if (o === 'UNKNOWN SITE' || isLeak(o)) bad.push(i); });
+    TOTAL.straddle += bad.length;
+    console.log(`STRADDLE ${r.id}: offsets 0..${max} (${values.length}) leaks=${bad.length}${bad.length ? ' first@' + bad[0] + ' last@' + bad[bad.length - 1] : ''} key ${last4(KEY)}`);
+    await row(r.id, `[red-first] B1 ${r.site}: key planted at every offset 0..${max} (cut ${r.cut}) never leaks >= ${VEC.minLeakChars} chars`, () => { if (bad.length) return bad.length + ' offset(s) leak, first ' + bad[0]; });
+  }
+}
+console.log(`CANARY TOTALS key ${last4(KEY)}: c31-all=${leaks} title=${TOTAL.title} b2=${TOTAL.b2} straddle-offsets=${TOTAL.straddle} backstory(info)=${TOTAL.backstory}`);
 // ---- F5 / N6 (N2) import merge ----
 await row('F5-IMPORT-STYLEGUIDE', 'import without styleGuide does not inherit the open book\'s styleGuide', () => page.evaluate(() => {
   novelData.styleGuide = 'OPEN-BOOK-GUIDE'; const n = normalizeImportedSessionData({ schemaVersion: '1.0', sourceTool: 'NovelWriter', novelData: { title: 'B', genre: 'x' } });
