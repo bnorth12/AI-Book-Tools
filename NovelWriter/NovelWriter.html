@@ -2399,9 +2399,8 @@ let activeAICallCount = 0;
 		}
 		// Stored strings round-trip verbatim; a non-string scalar becomes its string form, null/undefined -> '' (schema: genre/authorStyle are strings).
 		function nwStoredString(v) {
-			if (typeof v === 'string') return v;
-			if (v == null || typeof v === 'object') return '';
-			return String(v);
+			// GMC-1b follow-up: any non-string (number, boolean, array, object, null) loads as ''.
+			return typeof v === 'string' ? v : '';
 		}
 		var NW_SUBGENRE_SUGGEST = {
 			scifi: ['Hard science fiction', 'Space opera', 'Cyberpunk', 'Military science fiction', 'Post-apocalyptic', 'Time travel', 'First contact'],
@@ -12063,7 +12062,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		            ...normalizedNovelData,
 		            // GMC-1b A8/A13: a book without genre/authorStyle must not inherit the open book's (or the 'scifi' default).
 		            genre: Object.prototype.hasOwnProperty.call(normalizedNovelData, 'genre') ? normalizedNovelData.genre : '',
-		            authorStyle: Object.prototype.hasOwnProperty.call(normalizedNovelData, 'authorStyle') ? normalizedNovelData.authorStyle : '',
+		            authorStyle: typeof normalizedNovelData.authorStyle === 'string' ? normalizedNovelData.authorStyle : '',
 		            authors: Array.isArray(normalizedNovelData.authors) ? normalizedNovelData.authors : [],
 		            characters: Array.isArray(normalizedNovelData.characters) ? normalizedNovelData.characters : [],
 		            subplots: Array.isArray(normalizedNovelData.subplots) ? normalizedNovelData.subplots : [],
@@ -12196,7 +12195,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		    fetchOption.value = '';
 		    fetchOption.textContent = 'Fetch more authors';
 		    authorSelect.appendChild(fetchOption);
-		    authorSelect.value = novelData.authorStyle || '';
+		    authorSelect.value = nwStoredString(novelData.authorStyle);
 		    // #183 GMC-1b (A13): the combo keeps the stored value byte-for-byte, on-list or not.
 		    nwApplyStoryInfoCombos();
 		    document.getElementById('styleGuide').value = novelData.styleGuide || '';

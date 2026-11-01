@@ -4,7 +4,7 @@
  * Offline: no network, no API key, callAI is stubbed. Red-first:
  *   NW_HTML_PATH=<95522ff0 NovelWriter.html> node scripts/_smoke_nw_gmc1b.mjs   -> red-first rows RED, [guard] rows GREEN
  *   node scripts/_smoke_nw_gmc1b.mjs                                            -> all GREEN
- * V-R4 imports checkAuthorStyle from the plan harness (NW_V23_DIR, default /workspace/plans/v23-tests); missing harness = FAIL (fail closed).
+ * V-R4 imports checkAuthorStyle from scripts/_nw_author_style_check.mjs (moved in-repo from plans/v23-tests); missing = FAIL (fail closed).
  * Prompt pins / export byte pins stay in scripts/_smoke_nw_gmc1.mjs (GMC-1b changes no prompt bytes).
  */
 import fs from 'fs';
@@ -16,7 +16,6 @@ import { chromium } from 'playwright';
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 const HTML_PATH = path.resolve(process.env.NW_HTML_PATH || path.join(REPO_ROOT, 'NovelWriter', 'NovelWriter.html'));
-const V23_DIR = path.resolve(process.env.NW_V23_DIR || '/workspace/plans/v23-tests');
 const checks = [];
 const check = (id, name, ok, detail) => checks.push({ id, name, ok: !!ok, detail: ok ? '' : String(detail == null ? '' : detail).slice(0, 900) });
 const row = (id, name, fn) => { try { const r = fn(); check(id, name, r === undefined || r === true, r); } catch (e) { check(id, name, false, e && e.message || e); } };
@@ -64,8 +63,8 @@ const NEW_KEYS = ['genreSpec', 'content', 'subGenre', 'bisac', 'code', 'label', 
 row('V-R2', 'load no longer coerces a missing genre to "scifi" (A8)', () => { if (/getElementById\('genre'\)\.value\s*=\s*novelData\.genre\s*\|\|\s*'scifi'/.test(html)) return 'genre || scifi still on load'; });
 row('V-R3', 'typed author input + datalist exist (A13)', () => { if (!/id="authorStyleText"/.test(html) || !/list="nwAuthorSuggest"/.test(html)) return 'no authorStyleText / nwAuthorSuggest'; });
 let checkAuthorStyle = null; let v23err = '';
-try { ({ checkAuthorStyle } = await import(pathToFileURL(path.join(V23_DIR, 't_v23.mjs')).href)); } catch (e) { v23err = 'plan harness not loadable: ' + e.message; }
-row('V-R4', 'authorStyle round-trip at all 5 builders (plan harness checkAuthorStyle)', () => { if (!checkAuthorStyle) return v23err; checkAuthorStyle(html); });
+try { ({ checkAuthorStyle } = await import(pathToFileURL(path.join(SCRIPT_DIR, '_nw_author_style_check.mjs')).href)); } catch (e) { v23err = 'scripts/_nw_author_style_check.mjs not loadable: ' + e.message; }
+row('V-R4', 'authorStyle round-trip at all 5 builders (scripts/_nw_author_style_check.mjs)', () => { if (!checkAuthorStyle) return v23err; checkAuthorStyle(html); });
 row('M1-BUILDERS', 'all 5 option builders go through nwAuthorOptionValue (v2.6 M1)', () => {
   const n = (html.match(/option\.value\s*=\s*nwAuthorOptionValue\(/g) || []).length; if (n !== 5) return 'sites=' + n;
   if (/option\.value\s*=\s*author\.toLowerCase\(\)/.test(html)) return 'dotted builder left';
@@ -141,11 +140,28 @@ await vrow('G-NEWBOOK', '[guard] fresh page: genre field reads "scifi" (blank-bo
 await vrow('R-A8-NOGENRE', 'A8: book without genre loads as "" and saves without inventing "scifi"', async (b) => { const o = await window.__lc(b); const v = document.getElementById('genre').value;
   return (v === '' && (o.genre === '' || o.genre === undefined)) || { field: v, saved: o.genre }; }, bk({}));
 await vrow('R-A13-NOAUTHOR', 'A13: book without authorStyle does not inherit the open book\'s author', async (mk) => { await window.__ld({ ...mk, authorStyle: 'nealstephenson' }); const o = await window.__lc(mk); return o.authorStyle === '' || o.authorStyle; }, bk({}));
+await vrow('R-FU-IMPORT-DEFAULT', 'follow-up: import without authorStyle defaults to "" in novelData before any collect (no inheritance)', async (mk) => {
+  await window.__ld({ ...mk, authorStyle: 'nealstephenson' }); const n = normalizeImportedSessionData({ novelData: { ...mk, title: 'B' } });
+  const at = n.novelData.authorStyle; await window.__ld({ ...mk, title: 'B' }); const inMem = novelData.authorStyle, pick = document.getElementById('authorStyle').value;
+  return (at === '' && inMem === '' && pick === '') || { at, inMem, pick }; }, bk({}));
+await vrow('R-FU-NONSTRING', 'follow-up: non-string authorStyle (number, boolean, array, object, null) -> "" on import, picker (incl. direct load bypassing import), text box and save', async (mk) => {
+  const bad = []; const vals = [7, true, ['nealstephenson'], { name: 'nealstephenson' }, null];
+  for (const v of vals) {
+    const tag = JSON.stringify(v);
+    const n = normalizeImportedSessionData(JSON.parse(JSON.stringify({ novelData: { ...mk, authorStyle: v } })));
+    if (n.novelData.authorStyle !== '') bad.push(tag + ' import=' + JSON.stringify(n.novelData.authorStyle));
+    const o = await window.__lc({ ...mk, authorStyle: v }); if (o.authorStyle !== '') bad.push(tag + ' save=' + JSON.stringify(o.authorStyle));
+    novelData.authorStyle = JSON.parse(JSON.stringify(v)); applySessionDataToUI(); await window.__gmcSettle();
+    const pick = document.getElementById('authorStyle').value, t = document.getElementById('authorStyleText'); const tv = t ? t.value : '<none>';
+    if (pick !== '' || tv !== '') bad.push(tag + ' picker=' + JSON.stringify(pick) + ' text=' + JSON.stringify(tv));
+    collectData(); if (novelData.authorStyle !== '') bad.push(tag + ' direct-save=' + JSON.stringify(novelData.authorStyle));
+  }
+  return bad.length ? bad : true; }, bk({}));
 await vrow('R-A8-OFFLIST', 'A8: off-list genre "Solarpunk cozy noir" survives load -> save', async (b) => { const o = await window.__lc(b); return o.genre === 'Solarpunk cozy noir' || o.genre; }, bk({ genre: 'Solarpunk cozy noir' }));
 await vrow('G-A8-KNOWN', '[guard] known genre "fantasy" survives load -> save', async (b) => { const o = await window.__lc(b); return o.genre === 'fantasy' || o.genre; }, bk({ genre: 'fantasy' }));
 await vrow('R-A13-N2', 'A13 N2: authorStyle load -> save round trip (edgar, "", unicode, case, whitespace, all known ids, non-string)', async (mk) => {
   const bad = []; const ids = Object.keys(defaultAuthors);
-  const cases = [['edgar', 'edgar'], ['', ''], ['Émile Zolà 李白', 'Émile Zolà 李白'], ['EdGar', 'EdGar'], ['  edgar  ', '  edgar  '], ...ids.map((k) => [k, k]), [42, '42']];
+  const cases = [['edgar', 'edgar'], ['', ''], ['Émile Zolà 李白', 'Émile Zolà 李白'], ['EdGar', 'EdGar'], ['  edgar  ', '  edgar  '], ...ids.map((k) => [k, k]), [42, '']];
   for (const [inp, want] of cases) { const o = await window.__lc({ ...mk, authorStyle: inp }); if (o.authorStyle !== want) bad.push(JSON.stringify(inp) + '->' + JSON.stringify(o.authorStyle)); }
   for (const k of ids) { await window.__ld({ ...mk, authorStyle: k }); if (document.getElementById('authorStyle').value !== k) bad.push('picker ' + k + '=' + document.getElementById('authorStyle').value); }
   return bad.length ? bad : true; }, bk({}));
