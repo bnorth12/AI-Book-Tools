@@ -601,6 +601,53 @@ async function capturePrompts(books, scorer) {
   // ONCE: two replies resolving to the same card
   const on = await runEnrich([C('c_a', 'Ana'), C('c_b', 'Ben')], [{ name: 'Ana', tag: 'f1' }, { name: 'ANA', tag: 's2' }, { name: 'Ben', tag: 'bb' }]);
   check('R-NAME-ONCE', 'two reply entries resolving to Ana: the first is applied, the second skipped and counted (1 not matched)', by(on, 'c_a').bs.startsWith('f10') && by(on, 'c_b').bs.startsWith('bb0') && on.unmatched && on.unmatched.count === 1 && /1 character not matched, enrich again/.test(on.status), JSON.stringify(on).slice(0, 500));
+  // #183 fix3 (I1): multi-word replies need an exact folded full name; exact beats token regardless of reply order.
+  // Each row runs the first merge (dense reply) and the densify retry (thin exact first reply, then the probe reply).
+  const runEnrichR = (chars, replies) => page.evaluate(async ({ chars, replies }) => {
+    await window.__gmcSettle();
+    Object.keys(novelData).forEach((k) => { if (k !== 'authors') delete novelData[k]; });
+    const n = normalizeImportedSessionData({ schemaVersion: '1.0', sourceTool: 'NovelWriter', novelData: { title: 'Names', genre: 'Fantasy', numChapters: 3, characters: chars } });
+    Object.assign(novelData, nwMigrateSession(n.novelData)); novelData.kbEnabled = false;
+    applySessionDataToUI(); await window.__gmcSettle();
+    window.__lastEnrichUnmatched = undefined;
+    const words = (k, w) => Array.from({ length: k }, (_, i) => w + i).join(' ');
+    const ops = [];
+    window.callAI = async function (m, t, opts) { const op = (opts && opts.operationName) || ''; ops.push(op);
+      if (op === 'enrichCharactersRetry') return { characters: replies.map((r) => ({ name: r.name, backstory: words(300, r.tag), arc: words(240, r.tag + 'a') })) };
+      return { characters: chars.map((c) => ({ name: c.name, backstory: 'thin ' + c.id, arc: 'thin arc' })) }; };
+    let err = ''; try { await enrichCharacters(); } catch (e) { err = String(e.message).slice(0, 60); }
+    await window.__gmcSettle();
+    return { err, ops, unmatched: window.__lastEnrichUnmatched || null, chars: novelData.characters.map((c) => ({ id: c.id, name: c.name, goal: c.goal, bs: String(c.backstory || '').slice(0, 8) })) };
+  }, { chars, replies });
+  const both = async (chars, replies) => ({ first: await runEnrich(chars, replies), retry: await runEnrichR(chars, replies) });
+  const cnt = (r) => (r.unmatched && r.unmatched.count) || 0;
+  const retried = (r) => r.ops.includes('enrichCharactersRetry');
+  const AV = () => [C('c_v', 'Ana Voss', { goal: 'gv' }), C('c_b', 'Ben')];
+  {
+    const r = await both(AV(), [{ name: 'Ana Smith', tag: 'sm' }, { name: 'Ben', tag: 'bb' }]);
+    const ok = (x) => !by(x, 'c_v').bs.startsWith('sm0') && by(x, 'c_v').goal === 'gv' && by(x, 'c_b').bs.startsWith('bb0') && cnt(x) === 1;
+    check('R-I1-SMITH', '"Ana Smith" vs [Ana Voss, Ben]: skipped and counted, Ana Voss unchanged (first merge + retry)', ok(r.first) && by(r.first, 'c_v').bs === 'old c_v' && retried(r.retry) && ok(r.retry), JSON.stringify(r).slice(0, 700));
+  }
+  {
+    const r = await both(AV(), [{ name: 'Mara Voss', tag: 'mv' }, { name: 'Ben', tag: 'bb' }]);
+    const ok = (x) => !by(x, 'c_v').bs.startsWith('mv0') && by(x, 'c_v').goal === 'gv' && by(x, 'c_b').bs.startsWith('bb0') && cnt(x) === 1;
+    check('R-I1-MARA', '"Mara Voss" vs [Ana Voss, Ben]: skipped and counted, Ana Voss unchanged (first merge + retry)', ok(r.first) && by(r.first, 'c_v').bs === 'old c_v' && retried(r.retry) && ok(r.retry), JSON.stringify(r).slice(0, 700));
+  }
+  {
+    const r = await both(AV(), [{ name: 'Ana Voss', tag: 'av' }, { name: 'Ben', tag: 'bb' }]);
+    const ok = (x) => by(x, 'c_v').bs.startsWith('av0') && by(x, 'c_v').goal === 'gv' && by(x, 'c_b').bs.startsWith('bb0') && cnt(x) === 0;
+    check('R-I1-EXACT2', '"Ana Voss" vs [Ana Voss, Ben]: matches (first merge + retry)', ok(r.first) && retried(r.retry) && ok(r.retry), JSON.stringify(r).slice(0, 700));
+  }
+  {
+    const r = await both([C('c_v', 'Ana Voss'), C('c_w', 'Cy Voss'), C('c_b', 'Ben')], [{ name: 'Voss', tag: 'vo' }, { name: 'Ben', tag: 'bb' }]);
+    const ok = (x) => !by(x, 'c_v').bs.startsWith('vo0') && !by(x, 'c_w').bs.startsWith('vo0') && by(x, 'c_b').bs.startsWith('bb0') && cnt(x) === 1;
+    check('R-I1-VOSS2', 'lone "Voss" with two Voss cards: skipped and counted (first merge + retry)', ok(r.first) && retried(r.retry) && ok(r.retry), JSON.stringify(r).slice(0, 700));
+  }
+  {
+    const r = await both(AV(), [{ name: 'Voss', tag: 'vo' }, { name: 'Ana Voss', tag: 'av' }, { name: 'Ben', tag: 'bb' }]);
+    const ok = (x) => by(x, 'c_v').bs.startsWith('av0') && by(x, 'c_b').bs.startsWith('bb0') && cnt(x) === 1;
+    check('R-I1-ORDER', 'replies "Voss" then "Ana Voss": Ana Voss gets the exact reply, "Voss" skipped and counted (first merge + retry)', ok(r.first) && retried(r.retry) && ok(r.retry), JSON.stringify(r).slice(0, 700));
+  }
   await page.close();
 }
 await browser.close();

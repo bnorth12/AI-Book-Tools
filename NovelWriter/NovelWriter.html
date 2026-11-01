@@ -3400,31 +3400,41 @@ let activeAICallCount = 0;
 
 		// #183 GMC-1a: enrich reply -> character matching. Folding (NFD, strip combining marks, lowercase, trim,
 		// collapse spaces) is used ONLY to compare; stored names are never rewritten. Order: exact folded full name
-		// (must be a single card), then a first-name or surname token that matches exactly one card. Each card is
+		// (must be a single card), then (one-word replies only) a first-name or surname token that matches exactly one card. Each card is
 		// matched at most once; later replies resolving to an already-matched card are skipped. Never by position.
 		function nwFoldName(n) {
 			return String(n == null ? '' : n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 		}
 		function nwMatchEnrichReplies(chars, replies) {
+			// #183 fix3 (I1): a multi-word reply needs an exact folded full-name match; the first-name/surname
+			// token rule applies only to one-word replies. Exact matches are resolved first for ALL replies, so
+			// an exact reply wins over a token reply whatever the reply order.
 			var list = Array.isArray(chars) ? chars : [];
 			var folded = list.map(function (c) { return nwFoldName(c && c.name); });
 			var hits = list.map(function () { return null; });
-			var skipped = [];
-			(Array.isArray(replies) ? replies : []).forEach(function (r) {
-				var f = nwFoldName(r && r.name);
-				if (!f) { skipped.push(f); return; }
+			var rs = Array.isArray(replies) ? replies : [];
+			var fr = rs.map(function (r) { return nwFoldName(r && r.name); });
+			var state = rs.map(function () { return 'open'; });
+			fr.forEach(function (f, j) {
+				if (!f) { state[j] = 'skip'; return; }
 				var cand = [];
 				folded.forEach(function (cf, i) { if (cf && cf === f) cand.push(i); });
-				if (!cand.length) {
-					var rt = f.split(' ');
-					folded.forEach(function (cf, i) {
-						if (!cf) return; var ct = cf.split(' ');
-						if (rt.length === 1 ? (rt[0] === ct[0] || rt[0] === ct[ct.length - 1]) : (rt[0] === ct[0] || rt[rt.length - 1] === ct[ct.length - 1])) cand.push(i);
-					});
-				}
-				if (cand.length !== 1 || hits[cand[0]]) { skipped.push(f); return; }
-				hits[cand[0]] = r;
+				if (!cand.length) { if (f.indexOf(' ') >= 0) state[j] = 'skip'; return; }
+				if (cand.length !== 1 || hits[cand[0]]) { state[j] = 'skip'; return; }
+				hits[cand[0]] = rs[j]; state[j] = 'hit';
 			});
+			fr.forEach(function (f, j) {
+				if (state[j] !== 'open') return;
+				var cand = [];
+				folded.forEach(function (cf, i) {
+					if (!cf) return; var ct = cf.split(' ');
+					if (f === ct[0] || f === ct[ct.length - 1]) cand.push(i);
+				});
+				if (cand.length !== 1 || hits[cand[0]]) { state[j] = 'skip'; return; }
+				hits[cand[0]] = rs[j]; state[j] = 'hit';
+			});
+			var skipped = [];
+			fr.forEach(function (f, j) { if (state[j] === 'skip') skipped.push(f); });
 			return { hits: hits, skipped: skipped };
 		}
 		window.nwFoldName = nwFoldName;
