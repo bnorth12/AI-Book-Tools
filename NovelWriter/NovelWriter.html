@@ -11515,9 +11515,19 @@ function isSecretField(k) { const n = normalizeName(k);
 		    }
 		    const NW_RL_FORBIDDEN_NAMES = ['authorization', 'proxyauthorization', 'apikey', 'xapikey', 'headers', 'cookie', 'setcookie'];
 		    const NW_RL_SECRET_VALUE = /(?:\bbearer\s+\S|\bauthorization\s*[:=]|\bapi\s*[-_]?\s*key\s*[:=]|\bxai-[a-z0-9]{6,}|\bsk-[a-z0-9]{12,})/;
+		    // Names get no word boundary: a prefixed name such as 'p' + key must still drop.
+		    const NW_RL_NAME_KEY_SHAPE = /(?:xai-[a-z0-9]{6,}|sk-[a-z0-9]{12,})/;
 		    function nwRequestLogNameIsSecret(name) {
 		        const f = nwFoldForRedaction(name).replace(/[-_\s.]/g, '');
-		        return NW_RL_FORBIDDEN_NAMES.includes(f) || isSecretField(f) || isSecretField(name);
+		        // #181 B1: names are folded exactly like values and also tested against the value regex (key used as a name).
+		        return NW_RL_FORBIDDEN_NAMES.includes(f) || isSecretField(f) || isSecretField(name) || NW_RL_SECRET_VALUE.test(nwFoldForRedaction(name)) || NW_RL_NAME_KEY_SHAPE.test(nwFoldForRedaction(name));
+		    }
+		    // #181 final guard (modeled on M-STAB WP1 autosave): fold the whole serialized payload and fail closed on a
+		    // key-shaped match. Narrower than NW_RL_SECRET_VALUE on purpose: prose such as "bearer of" or "api key:" must not
+		    // block a manuscript export; only key-shaped tokens do.
+		    const NW_SERIALIZED_KEY_SHAPE = /(?:xai-[a-z0-9]{6,}|\bsk-[a-z0-9]{12,}|\bbearer\s+[a-z0-9._~+\/-]{16,})/;
+		    function nwAssertNoKeyInSerialized(text, where) {
+		        if (NW_SERIALIZED_KEY_SHAPE.test(nwFoldForRedaction(text))) throw new Error((where || 'session') + ' payload rejected: key-shaped text found');
 		    }
 		    function nwRedactRequestLog(value) {
 		        if (Array.isArray(value)) return value.map(nwRedactRequestLog);
@@ -11570,7 +11580,9 @@ function isSecretField(k) { const n = normalizeName(k);
 			        }
 			    });
 			    if (typeof nwTimingExportSnapshot === 'function') sessionData.nwTiming = nwTimingExportSnapshot();
-			    const blob = new Blob([JSON.stringify(stripSecretFields(sessionData), null, 2)], { type: 'application/json;charset=utf-8' });
+			    const exportText = JSON.stringify(stripSecretFields(sessionData), null, 2);
+			    nwAssertNoKeyInSerialized(exportText, 'export');
+			    const blob = new Blob([exportText], { type: 'application/json;charset=utf-8' });
 			    const url = window.URL.createObjectURL(blob);
 			    const a = document.createElement('a');
 			    a.href = url;
@@ -11881,6 +11893,8 @@ function isSecretField(k) { const n = normalizeName(k);
 		            const rawSessionData = JSON.parse(e.target.result);
 		            nwImportWrongTypeSink = [];
 		            const { novelData: importedNovelData, requestLog: importedRequestLog, importMode, warnings } = normalizeImportedSessionData(rawSessionData);
+		            // #181: fail closed before anything is applied if a key-shaped string survived normalize/redaction.
+		            nwAssertNoKeyInSerialized(JSON.stringify({ novelData: stripSecretFields(importedNovelData), requestLog: importedRequestLog }), 'import');
 		            const migratedNovelData = (typeof nwMigrateSession === 'function') ? nwMigrateSession(importedNovelData) : importedNovelData;
 		            const existingApiKey = document.getElementById('apiKey').value;
 		            // Slot 8b: nwTiming is envelope-level, display-only. Never merge into IndexedDB stats.

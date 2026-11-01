@@ -269,5 +269,55 @@ for (const f of ['requestlog-object.json', 'requestlog-array-bookeditor.json']) 
   const ent = Array.isArray(env.novelData?.requestLog) ? env.novelData.requestLog[0] : env.novelData?.requestLog;
   row(`canary: ${f} keeps ordinary entry fields after redaction`, ent && (ent.prompt || ent.lastPrompt));
 }
+// B1 (Reviewer NO-GO at c289d1cd): a key used as a requestLog property NAME (top-level, nested, array entry) must be
+// dropped on import (memory) and on export.
+{
+  const o = readJson(`${F21}/requestlog-object.json`);
+  o.novelData.requestLog[CANARY] = 'top';
+  o.novelData.requestLog.nestHolder = { ['p' + CANARY]: 'nested' };
+  const a = readJson(`${F21}/requestlog-array-bookeditor.json`);
+  a.novelData.requestLog[0][CANARY] = 'array-entry';
+  for (const [label, doc] of [['top-level+nested name (object)', o], ['array-entry name (BookEditor array)', a]]) {
+    const r = await roundTrip(doc);
+    row(`B1 name ...${LAST4}: ${label} imports`, r.imp.ok, JSON.stringify(r.imp));
+    row(`B1 name ...${LAST4}: ${label} not in memory after import`, leaks(r.rl || '').length === 0, leaks(r.rl || '').join(','));
+    row(`B1 name ...${LAST4}: ${label} not in export`, r.out && leaks(r.out).length === 0, leaks(r.out || '').join(','));
+  }
+}
+// Final fail-closed guard (modeled on M-STAB WP1): whole serialized export / import folded, key shape -> throw.
+{
+  const EXP = 'xAi-GuArD\u200BexP0rTq' + 'm3Qx';
+  const IMP = 'XaI-GuArD\u200BiMp0rTq' + 'r8Lv';
+  const fold = FORMS.folded || ((t) => t);
+  const e = await page.evaluate((c) => {
+    novelData.nwGuardProbe = 'note ' + c;
+    window.__x.last = null;
+    let threw = false; try { exportSession(); } catch (err) { threw = /payload rejected/.test(String(err && err.message)); }
+    const wrote = !!window.__x.last;
+    delete novelData.nwGuardProbe;
+    return { threw, wrote };
+  }, EXP);
+  row(`guard export ...${EXP.slice(-4)}: exportSession throws and writes no file`, e.threw && !e.wrote, JSON.stringify(e));
+  const doc = structuredClone(base); doc.novelData.nwGuardProbe = 'note ' + IMP;
+  const r = await page.evaluate(async (t) => ({ imp: await window.__nwImport(t), nd: JSON.stringify(novelData) }), JSON.stringify(doc));
+  row(`guard import ...${IMP.slice(-4)}: importSession fails closed`, !r.imp.ok, JSON.stringify(r.imp));
+  row(`guard import ...${IMP.slice(-4)}: probe not applied to memory`, fold(r.nd).indexOf(fold(IMP)) < 0);
+}
+// Fiction: the real 10/31 fncheck project.json (a 1.0 envelope) goes through real importSession unedited; its
+// novelData validates against 2.1 with zero import warnings. The whole file is NOT a 2.1 document (see fix note).
+{
+  const FN = '/workspace/fncheck/2026-10-31/project.json';
+  if (fs.existsSync(FN)) {
+    const text = fs.readFileSync(FN, 'utf8');
+    const r = await page.evaluate(async (t) => { const n0 = window.__x.notes.length; const imp = await window.__nwImport(t); return { imp, notes: window.__x.notes.slice(n0) }; }, text);
+    const warn = r.notes.filter((n) => /wrong type|removed|warning|could not|invalid/i.test(n));
+    row('fncheck 10/31 project.json imports unedited through real importSession', r.imp.ok, JSON.stringify(r.imp));
+    row('fncheck 10/31 project.json import shows zero warnings', warn.length === 0, JSON.stringify(warn));
+    const v1 = JSON.parse(text);
+    const ok = validate({ schemaVersion: '2.1', coreVersion: '2.1', sourceTool: v1.sourceTool, sourceVersion: v1.sourceVersion, exportedAt: v1.exportedAt, workType: 'fiction', novelData: v1.novelData });
+    row('fncheck 10/31 novelData validates against 2.1 unedited', ok, ok ? '' : errs());
+    row('fncheck 10/31 whole file is NOT a 2.1 document (1.0 envelope; compatibility path)', !validate(v1));
+  } else row('fncheck 10/31 project.json present', false, FN);
+}
 await browser.close();
 finish();
