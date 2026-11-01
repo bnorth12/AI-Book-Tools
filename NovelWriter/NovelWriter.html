@@ -3398,6 +3398,38 @@ let activeAICallCount = 0;
 			return id;
 		}
 
+		// #183 GMC-1a: enrich reply -> character matching. Folding (NFD, strip combining marks, lowercase, trim,
+		// collapse spaces) is used ONLY to compare; stored names are never rewritten. Order: exact folded full name
+		// (must be a single card), then a first-name or surname token that matches exactly one card. Each card is
+		// matched at most once; later replies resolving to an already-matched card are skipped. Never by position.
+		function nwFoldName(n) {
+			return String(n == null ? '' : n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+		}
+		function nwMatchEnrichReplies(chars, replies) {
+			var list = Array.isArray(chars) ? chars : [];
+			var folded = list.map(function (c) { return nwFoldName(c && c.name); });
+			var hits = list.map(function () { return null; });
+			var skipped = [];
+			(Array.isArray(replies) ? replies : []).forEach(function (r) {
+				var f = nwFoldName(r && r.name);
+				if (!f) { skipped.push(f); return; }
+				var cand = [];
+				folded.forEach(function (cf, i) { if (cf && cf === f) cand.push(i); });
+				if (!cand.length) {
+					var rt = f.split(' ');
+					folded.forEach(function (cf, i) {
+						if (!cf) return; var ct = cf.split(' ');
+						if (rt.length === 1 ? (rt[0] === ct[0] || rt[0] === ct[ct.length - 1]) : (rt[0] === ct[0] || rt[rt.length - 1] === ct[ct.length - 1])) cand.push(i);
+					});
+				}
+				if (cand.length !== 1 || hits[cand[0]]) { skipped.push(f); return; }
+				hits[cand[0]] = r;
+			});
+			return { hits: hits, skipped: skipped };
+		}
+		window.nwFoldName = nwFoldName;
+		window.nwMatchEnrichReplies = nwMatchEnrichReplies;
+
 		function nwCollectCharactersFromDom() {
 			var charList = document.getElementById('characterList');
 			if (!charList) return Array.isArray(novelData.characters) ? novelData.characters.slice() : [];
@@ -5148,6 +5180,7 @@ const genre = document.getElementById('genre').value;
 	                        <label>Arc:</label><textarea class="charArc" placeholder="e.g., development path"></textarea>
 	                    `;
 	                    charList.appendChild(div);
+	                    if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, name);
 	                    added++;
 	                }
 	            });
@@ -5713,16 +5746,14 @@ const messages = [
 		    if (__schemaVal.failClosed && !__schemaVal.ok) {
 		        console.warn('Stage schema enrichCharacters', __schemaVal.failures);
 		    }
-		    const byName = {};
-		    refinedChars.forEach((ch) => {
-		        if (ch && ch.name) byName[String(ch.name).trim().toLowerCase()] = ch;
-		    });
+		    // #183 GMC-1a (F-b): folded-name match only (see nwMatchEnrichReplies); never by position.
+		    const __m1 = nwMatchEnrichReplies(novelData.characters || [], refinedChars);
+		    const __unmatched = new Set(__m1.skipped.map((n, k) => n || ('#' + k)));
 		    novelData.characters = (novelData.characters || []).map((existing, i) => {
-		        const key = String((existing && existing.name) || '').trim().toLowerCase();
-		        const hit = byName[key] || refinedChars[i] || null;
+		        const hit = __m1.hits[i];
 		        if (!hit) return existing;
 		        return Object.assign({}, existing, {
-		            name: hit.name || existing.name || '',
+		            name: (existing && existing.name) || hit.name || '',
 		            backstory: (typeof preferLongerField === 'function')
 		                ? preferLongerField(hit.backstory, existing.backstory)
 		                : (hit.backstory || existing.backstory || ''),
@@ -5791,29 +5822,28 @@ const messages = [
 		                    : retryResp;
 		                const retryChars = (retryNorm && retryNorm.characters) || (retryResp && retryResp.characters) || [];
 		                if (!Array.isArray(retryChars) || !retryChars.length) continue;
-		                const byName2 = {};
-		                retryChars.forEach(function (ch) {
-		                    if (ch && ch.name) byName2[String(ch.name).trim().toLowerCase()] = ch;
-		                });
-		                novelData.characters = (novelData.characters || []).map(function (existing) {
-		                    const key = String((existing && existing.name) || '').trim().toLowerCase();
-		                    const upd = byName2[key];
+		                const __m2 = nwMatchEnrichReplies(novelData.characters || [], retryChars);
+		                __m2.skipped.forEach(function (n, k) { __unmatched.add(n || ('#r' + __retryN + '-' + k)); });
+		                novelData.characters = (novelData.characters || []).map(function (existing, i) {
+		                    const upd = __m2.hits[i];
 		                    if (!upd) return existing;
 		                    const prefer = (typeof preferLongerField === 'function') ? preferLongerField : function (a, b) { return (a && String(a).trim()) || b || ''; };
-		                    return {
+		                    // #183 GMC-1a (B1-R): keep id, GMC fields, role and every other stored key.
+		                    return Object.assign({}, existing, {
 		                        name: existing.name,
 		                        backstory: prefer(upd.backstory, existing.backstory),
 		                        arc: prefer(upd.arc, existing.arc),
 		                        obligations: Array.isArray(upd.obligations) && upd.obligations.length ? upd.obligations : (existing.obligations || [])
-		                    };
+		                    });
 		                });
 		                const list = document.getElementById('characterList');
 		                if (list) {
 		                    list.querySelectorAll('.character').forEach(function (div) {
 		                        const nameEl = div.querySelector('.charName');
 		                        const key = String((nameEl && nameEl.value) || '').trim().toLowerCase();
+		                        const cid = div.getAttribute('data-char-id');
 		                        const char = (novelData.characters || []).find(function (c) {
-		                            return String((c && c.name) || '').trim().toLowerCase() === key;
+		                            return cid ? (c && c.id != null && String(c.id) === cid) : String((c && c.name) || '').trim().toLowerCase() === key;
 		                        });
 		                        if (!char) return;
 		                        const bsEl = div.querySelector('.charBackstory');
@@ -5831,6 +5861,13 @@ const messages = [
 		    		    novelData.lastCastEnrich = { before: before, after: after, ts: new Date().toISOString(), retried: !!(after && after.passed) };
 		    window.__lastEnrichCast = novelData.lastCastEnrich;
 		    requestLog.status = after.passed ? 'Completed' : 'Completed (still below density floor)';
+		    // #183 GMC-1a (Engineering FIT): tell the user when reply entries could not be matched to a character.
+		    window.__lastEnrichUnmatched = { count: __unmatched.size, names: Array.from(__unmatched) };
+		    if (__unmatched.size) {
+		        const __msg = __unmatched.size + ' character' + (__unmatched.size === 1 ? '' : 's') + ' not matched, enrich again';
+		        requestLog.status += ' - ' + __msg;
+		        if (typeof nwToast === 'function') { try { nwToast(__msg); } catch (_) {} }
+		    }
 		    updateRequestLog();
 		    if (!after.passed) {
 		        console.warn('[enrichCharacters] still below floor', after.failures);
@@ -16487,6 +16524,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		            <label>Arc:</label><textarea class="charArc" placeholder="e.g., development path"></textarea>
 		        `;
 		        charList.appendChild(div);
+		        if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, '');
 		        entries = charList.querySelectorAll('.character');
 		    }
 		    // Remove entries from the bottom if needed (only remove blank ones first, then any)
@@ -16730,6 +16768,7 @@ function isSecretField(k) { const n = normalizeName(k);
 			if (aiBeatReset) aiBeatReset.checked = false;
 			if (typeof renderBlueprintBeatStatus === 'function') renderBlueprintBeatStatus();
 		    document.getElementById('characterList').innerHTML = '<div class="character"><label>Name:</label><input type="text" class="charName"><label>Backstory:</label><textarea class="charBackstory"></textarea><label>Arc:</label><textarea class="charArc"></textarea></div>';
+		    if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(document.querySelector('#characterList .character'), '');
 		    document.getElementById('subplotList').innerHTML = '<div class="subplot-section"><label>Subplot 1:</label><textarea class="subplot" style="height: 300px;"></textarea></div>';
 			document.getElementById('numCharacters').value = '10';
 			document.getElementById('minSubplots').value = '5';
