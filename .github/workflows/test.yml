@@ -87,6 +87,10 @@ jobs:
         timeout-minutes: 5
         run: npm run test:smoke:nw-trust-q1q3
 
+      - name: NovelWriter XSS sinks smoke (CodeQL #4-#6)
+        timeout-minutes: 5
+        run: npm run test:smoke:nw-xss-sinks
+
       - name: NovelWriter 4p writing-plans smoke
         timeout-minutes: 5
         run: npm run test:smoke:nw-writing-plans

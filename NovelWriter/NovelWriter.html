@@ -5941,11 +5941,25 @@ const messages = [
 		        const subpage = document.createElement('div');
 		        subpage.id = `chapterGen${i}`;
 		        subpage.className = 'subpage';
-		        subpage.innerHTML = `
-		            <h3>Chapter ${i}</h3>
-		            <textarea id="chapterGenContent${i}" readonly placeholder="Generated chapter content">${novelData.chapters[i-1]}</textarea>
-		            <button onclick="generateChapter(${i})">Generate Chapter</button>
-		        `;
+		        // CodeQL js/xss-through-dom #4: chapter text is never parsed as HTML; build nodes and set .value.
+		        const genHeading = document.createElement('h3');
+		        genHeading.textContent = `Chapter ${i}`;
+		        const genTextarea = document.createElement('textarea');
+		        genTextarea.id = `chapterGenContent${i}`;
+		        genTextarea.readOnly = true;
+		        genTextarea.placeholder = 'Generated chapter content';
+		        genTextarea.value = novelData.chapters[i-1] || '';
+		        genTextarea.appendChild(document.createTextNode(genTextarea.value));
+		        const genButton = document.createElement('button');
+		        genButton.setAttribute('onclick', `generateChapter(${i})`);
+		        genButton.textContent = 'Generate Chapter';
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(genHeading);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(genTextarea);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(genButton);
+		        subpage.appendChild(document.createTextNode('\n\t\t        '));
 		        genContainer.appendChild(subpage);
 		        if (typeof nwRenderWritingPlanPanel === 'function') {
 		            var planPanel = nwRenderWritingPlanPanel(i);
@@ -5980,14 +5994,41 @@ const messages = [
 		        const subpage = document.createElement('div');
 		        subpage.id = `chapterEdit${i}`;
 		        subpage.className = 'subpage';
-		        subpage.innerHTML = `
-		            <h3>Chapter ${i}</h3>
-		            <textarea id="chapterEditContent${i}" placeholder="Edit chapter content" oninput="syncChapterContent(${i}, 'edit')">${novelData.chapters[i-1]}</textarea>
-		            <label>Improvements to Implement:</label>
-		            <textarea id="chapterEditImprovement${i}" placeholder="Enter improvements to incorporate into this chapter">${novelData.chapterImprovements[i-1]}</textarea>
-		            <button onclick="applyStagedChapterImprovements(${i}).catch(e=>console.error(e))">Update Chapter</button>
-		            <button onclick="checkSpellingAndGrammar(${i}, 'edit')">Check Spelling & Grammar</button>
-		        `;
+		        // CodeQL js/xss-through-dom #5: chapter and improvement text are never parsed as HTML; build nodes and set .value.
+		        const editHeading = document.createElement('h3');
+		        editHeading.textContent = `Chapter ${i}`;
+		        const editTextarea = document.createElement('textarea');
+		        editTextarea.id = `chapterEditContent${i}`;
+		        editTextarea.placeholder = 'Edit chapter content';
+		        editTextarea.setAttribute('oninput', `syncChapterContent(${i}, 'edit')`);
+		        editTextarea.value = novelData.chapters[i-1] || '';
+		        editTextarea.appendChild(document.createTextNode(editTextarea.value));
+		        const editImpLabel = document.createElement('label');
+		        editImpLabel.textContent = 'Improvements to Implement:';
+		        const editImpTextarea = document.createElement('textarea');
+		        editImpTextarea.id = `chapterEditImprovement${i}`;
+		        editImpTextarea.placeholder = 'Enter improvements to incorporate into this chapter';
+		        editImpTextarea.value = novelData.chapterImprovements[i-1] || '';
+		        editImpTextarea.appendChild(document.createTextNode(editImpTextarea.value));
+		        const editUpdateButton = document.createElement('button');
+		        editUpdateButton.setAttribute('onclick', `applyStagedChapterImprovements(${i}).catch(e=>console.error(e))`);
+		        editUpdateButton.textContent = 'Update Chapter';
+		        const editSpellButton = document.createElement('button');
+		        editSpellButton.setAttribute('onclick', `checkSpellingAndGrammar(${i}, 'edit')`);
+		        editSpellButton.textContent = 'Check Spelling & Grammar';
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(editHeading);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(editTextarea);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(editImpLabel);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(editImpTextarea);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(editUpdateButton);
+		        subpage.appendChild(document.createTextNode('\n\t\t            '));
+		        subpage.appendChild(editSpellButton);
+		        subpage.appendChild(document.createTextNode('\n\t\t        '));
 		        editContainer.appendChild(subpage);
 		        var editFlag = document.createElement('div');
 		        editFlag.id = 'chapterEditFlag' + i;
@@ -10654,9 +10695,11 @@ return c && c.name && c.backstory && c.arc; });
 			                    <option value="Ignored" ${status === 'Ignored' ? 'selected' : ''}>Ignored</option>
 			                </select>
 			            </td>
-			            <td>${improvement}</td>
+			            <td></td>
 			            <td><button onclick="breakdownImprovement(${index})">Break Down</button> <button onclick="applyBookCritiqueItem(${index}).then(r=>alert('Applied to Ch.'+r.chapter)).catch(e=>alert(e.message||e))">Apply</button></td>
 			        `;
+			        // CodeQL js/xss-through-dom #6: improvement text goes into the cell as text, never as HTML.
+			        row.children[1].textContent = improvement;
 			        const breakdownRow = document.createElement('tr');
 			        breakdownRow.innerHTML = `
 			            <td colspan="3">
