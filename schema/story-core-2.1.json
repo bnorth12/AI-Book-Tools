@@ -203,7 +203,7 @@
                 "type": "string"
               },
               "breakdown": {
-                "type": "string"
+                "anyOf": [{ "type": "string" }, { "type": "null" }, { "type": "object" }]
               }
             },
             "additionalProperties": true
@@ -317,8 +317,7 @@
               "story": {
                 "$ref": "#/$defs/story"
               }
-            },
-            "required": ["story"]
+            }
           }
         }
       }

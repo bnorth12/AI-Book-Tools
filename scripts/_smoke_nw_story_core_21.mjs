@@ -17,7 +17,7 @@ const F21 = path.join(ROOT, 'schema', 'fixtures', 'story-core-2.1');
 // sha256 of schema/story-core-2.0.json at main 758b44d. 2.0 is frozen; 2.1 is a new file.
 const S20_SHA256 = '0c9b7b9406fcf9ff16a7fe1e3c08ad3fe867d875ac16901cf2fefea89aafe9d9';
 // sha256 of schema/story-core-2.1.json at nw/i181 f389bc6 (#181). Pinned like 2.0; any 2.1 change must update this pin.
-const S21_SHA256 = 'a4609456d8bc14b160b8249e23e1210309ac5256c1a4137e10799ed389bf87e6';
+const S21_SHA256 = '632082d2f463432365754f19475289c12b7a10c5b8562fa2fffe6219b0569a9c';
 
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const clone = (v) => structuredClone(v);

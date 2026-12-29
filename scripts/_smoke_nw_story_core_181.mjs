@@ -89,11 +89,15 @@ row('schema: story-core-2.1.json exists and is titled 2.1', schema.title === 'AI
 // Documented widening: chapterBlueprints[].subplotPressure is string-or-array (six-beat blueprints write a string,
 // e.g. the 10/31 fncheck project.json); everything else in chapterBlueprints is verbatim.
 const bpCmp = (def) => { const d = structuredClone(def); if (d?.items?.properties) delete d.items.properties.subplotPressure; return JSON.stringify(d); };
+// Slot B (C3): documented widening: bookImprovementsWithStatus[].breakdown is string|null|object (NovelWriter writes
+// null for a new improvement and {characters, subplots} after Break Down). Compared as the 1.x string type otherwise.
+const SLOT_B_BREAKDOWN = { anyOf: [{ type: 'string' }, { type: 'null' }, { type: 'object' }] };
+const biwsCmp = (def) => { const d = structuredClone(def); const b = d?.items?.properties?.breakdown; if (b && JSON.stringify(b) === JSON.stringify(SLOT_B_BREAKDOWN)) d.items.properties.breakdown = { type: 'string' }; return JSON.stringify(d); };
 for (const [key, def] of Object.entries(LEGACY_PROPS)) {
   if (key === 'requestLog') continue;
   const got = nd.properties?.[key];
-  const same = key === 'chapterBlueprints' ? bpCmp(got) === bpCmp(def) : JSON.stringify(got) === JSON.stringify(def);
-  row(`schema: 2.1 novelData.${key} equals 1.x definition${key === 'chapterBlueprints' ? ' (except subplotPressure)' : ''}`, same);
+  const same = key === 'chapterBlueprints' ? bpCmp(got) === bpCmp(def) : key === 'bookImprovementsWithStatus' ? biwsCmp(got) === biwsCmp(def) : JSON.stringify(got) === JSON.stringify(def);
+  row(`schema: 2.1 novelData.${key} equals 1.x definition${key === 'chapterBlueprints' ? ' (except subplotPressure)' : key === 'bookImprovementsWithStatus' ? ' (except breakdown widened to string|null|object, Slot B C3)' : ''}`, same);
 }
 const sp = nd.properties?.chapterBlueprints?.items?.properties?.subplotPressure;
 row('schema: chapterBlueprints[].subplotPressure is oneOf [string, array of strings]', JSON.stringify(sp?.oneOf) === JSON.stringify([{ type: 'string' }, { type: 'array', items: { type: 'string' } }]));
