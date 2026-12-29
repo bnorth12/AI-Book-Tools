@@ -703,7 +703,7 @@ function rslIsUrlTokenSensitive(tok) {
 }
 
 const RSL_MULTILINE_USERINFO_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?=[^/@])[\r\n\u2028\u2029]*[^/@\r\n\u2028\u2029][^/@\r\n\u2028\u2029:]*[\r\n\u2028\u2029]*:[\r\n\u2028\u2029]*(?:[^/@\r\n\u2028\u2029]+[\r\n\u2028\u2029]*)?@[^\s"'<>]*/g;
-const RSL_URL_CANDIDATE_RE = /(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|\/\/|(?<![A-Za-z0-9._~%+/@-])[A-Za-z0-9-]+\.[A-Za-z]{2,}(?=[/?#]))[^\s<>"'\x60]*/g;
+const RSL_URL_CANDIDATE_RE = /(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|\/\/|(?<![A-Za-z0-9._~%+/@-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?=[/?#]))[^\s<>"'\x60]*/g;
 
 function rslRedactUrlsInText(str) {
   let s = str.replace(RSL_MULTILINE_USERINFO_RE, '[REDACTED]');
