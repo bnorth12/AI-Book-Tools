@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "2.0",
+  "coreVersion": "2.0",
+  "sourceTool": "fixture",
+  "sourceVersion": "1.0",
+  "exportedAt": "2026-12-28T00:00:00Z",
+  "workType": "fiction",
+  "novelData": {
+    "title": "A Quiet Orbit",
+    "story": {
+      "book": {
+        "id": "bk_quiet_orbit",
+        "title": "A Quiet Orbit"
+      },
+      "chapters": [],
+      "scenes": []
+    }
+  },
+  "ext": {
+    "novelWriter": {
+      "rollingLedger": {
+        "version": "1.0",
+        "tool": "novelWriter",
+        "enabled": true,
+        "mode": "deterministic",
+        "cursor": "ch_01",
+        "staleAfter": null,
+        "charBudget": 2400,
+        "lockedFacts": [
+          {
+            "id": "lf_01",
+            "path": "characterStates.char_01.physical",
+            "value": "sprained left wrist",
+            "lockedAt": "2026-12-28T00:00:00Z",
+            "lockedBy": "user"
+          }
+        ],
+        "snapshots": {
+          "ch_01": {
+            "unitIndex": 1,
+            "unitHash": "a1b2c3d4e5f60708",
+            "updatedAt": "2026-12-28T00:00:00Z",
+            "mode": "deterministic",
+            "stale": false,
+            "state": {
+              "characterStates": {
+                "char_01": {
+                  "physical": "sprained left wrist"
+                }
+              }
+            }
+          }
+        },
+        "state": {
+          "characterStates": {
+            "char_01": {
+              "physical": "sprained left wrist"
+            }
+          }
+        }
+      }
+    }
+  }
+}
