@@ -1,0 +1,200 @@
+{
+  "schemaVersion": "2.1",
+  "coreVersion": "2.1",
+  "sourceTool": "NovelWriter",
+  "sourceVersion": "0.3.4",
+  "exportedAt": "2026-12-29T00:00:00.000Z",
+  "workType": "fiction",
+  "novelData": {
+    "maxTokens": 6000,
+    "genre": "scifi",
+    "title": "",
+    "storyArc": "",
+    "generalPlot": "",
+    "setting": "",
+    "numChapters": 10,
+    "chapterLength": 2000,
+    "authorStyle": "",
+    "styleGuide": "",
+    "author": "",
+    "characters": [
+      {
+        "id": "char-3",
+        "name": "",
+        "backstory": "",
+        "arc": ""
+      },
+      {
+        "id": "char",
+        "name": "",
+        "backstory": "",
+        "arc": ""
+      },
+      {
+        "id": "char-2",
+        "name": "",
+        "backstory": "",
+        "arc": ""
+      }
+    ],
+    "subplots": [
+      "",
+      ""
+    ],
+    "novelOutline": "",
+    "plotOutline": "",
+    "storyArcOutline": "",
+    "chapterBlueprints": [],
+    "chapterOutlines": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "chapterArcs": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "chapters": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "editedChapters": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "bookText": "",
+    "bookImprovementsWithStatus": [],
+    "outlineImprovements": "",
+    "continuityStrictMode": true,
+    "autoContinuityAudit": true,
+    "skipAutoRevision": false,
+    "aiBeatCheck": false,
+    "chapterScorecards": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "chapterFactChecks": [
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      []
+    ],
+    "factChecks": {
+      "entries": [],
+      "quirks": []
+    },
+    "workflowStage": "",
+    "workflowLog": [],
+    "chapterContinuityPackets": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "continuityTracker": {
+      "chapters": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "characterArcProgress": [],
+      "storyArcProgress": {}
+    },
+    "continuityFindings": [],
+    "tokenUsage": null,
+    "qualitySamples": [],
+    "kbEnabled": false,
+    "lastQualityGate": null,
+    "qualityFindings": [],
+    "nwSchemaVersion": 1,
+    "chapterIds": [
+      "ch_ll14fx93xc",
+      "ch_fqpuqhxm25",
+      "ch_jqf4rpqtkq",
+      "ch_roeyid6fe4",
+      "ch_acv53k3iqr",
+      "ch_thy24qr87y",
+      "ch_p8knnpgf88",
+      "ch_itixuk0e9l",
+      "ch_n7xyqm3hrz",
+      "ch_zfy47deoh2"
+    ],
+    "bookId": "book-2d27e127-fad6-416d-b992-4f02bb0d4495",
+    "requestLog": {
+      "lastPrompt": "No requests made yet.",
+      "status": "Idle",
+      "returnedInfo": "No response yet.",
+      "tokenUsage": "Not available",
+      "cost": "Not available",
+      "originTab": null,
+      "contextPackChars": null,
+      "tokenUsageDetail": null
+    }
+  },
+  "nwTiming": {
+    "version": "8b.1",
+    "exportedAt": "2026-12-29T00:00:00.000Z",
+    "runLabel": "",
+    "stats": [],
+    "sessionLog": [],
+    "lastChain": null
+  }
+}

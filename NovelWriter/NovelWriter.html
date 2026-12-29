@@ -344,7 +344,9 @@ Synced: 2026-04-19
 			        </div>
 			        <label for="genre">Genre:</label>
 
-			        <select id="genre" onchange="enableAuthorFetch()">
+			        <!-- #183 GMC-1b (A8): genre is a combo; off-list text is kept verbatim. Default stays "scifi" for a new book. -->
+			        <input type="text" id="genre" list="nwGenreSuggest" value="scifi" autocomplete="off" placeholder="Pick a genre or type your own" onchange="nwGenreChanged()">
+			        <datalist id="nwGenreSuggest">
 			            <option value="scifi">Science Fiction</option>
 			            <option value="fantasy">Fantasy</option>
 			            <option value="mystery">Mystery</option>
@@ -354,7 +356,19 @@ Synced: 2026-04-19
 			            <option value="horror">Horror</option>
 			            <option value="western">Western</option>
 			            <option value="literary">Literary Fiction</option>
-			        </select>
+			            <option value="FICTION / Science Fiction / General">BISAC FIC028000</option>
+			            <option value="FICTION / Fantasy / General">BISAC FIC009000</option>
+			            <option value="FICTION / Mystery &amp; Detective / General">BISAC FIC022000</option>
+			            <option value="FICTION / Romance / General">BISAC FIC027000</option>
+			            <option value="FICTION / Historical / General">BISAC FIC014000</option>
+			            <option value="FICTION / Thrillers / General">BISAC FIC031000</option>
+			            <option value="FICTION / Horror">BISAC FIC015000</option>
+			            <option value="FICTION / Westerns">BISAC FIC033000</option>
+			            <option value="FICTION / Literary">BISAC FIC019000</option>
+			        </datalist>
+			        <label for="subGenre">Sub-genre:</label>
+			        <input type="text" id="subGenre" list="nwSubGenreSuggest" autocomplete="off" placeholder="Pick a sub-genre or type your own">
+			        <datalist id="nwSubGenreSuggest"></datalist>
 			        <label for="authorStyle">Author Style:</label>
 			        <select id="authorStyle" onchange="updateStyleGuide()">
 			            <option value="" selected>Fetch more authors</option>
@@ -364,6 +378,9 @@ Synced: 2026-04-19
 			            <option value="robertaheinlein">Robert A. Heinlein</option>
 			            <option value="ursulakleguin">Ursula K. Le Guin</option>
 			        </select>
+			        <!-- #183 GMC-1b (A13/V-R3): the stored authorStyle lives in this combo, verbatim (typed or picked). -->
+			        <input type="text" id="authorStyleText" list="nwAuthorSuggest" autocomplete="off" placeholder="Or type an author name" oninput="nwAuthorTyped()">
+			        <datalist id="nwAuthorSuggest"></datalist>
 			        <button onclick="fetchAuthors()">Fetch Authors</button>
 			        <label for="styleGuide">Editable Style Guide:</label>
 			        <textarea id="styleGuide" placeholder="Select an author to view or edit their style guide"></textarea>
@@ -744,7 +761,7 @@ Synced: 2026-04-19
 		// NW.GEN2: The novelData object SHALL be the single source of truth for all session state; collectData() SHALL populate it from the DOM before any LLM call.
 		// NW.GEN3: The requestLog object SHALL record the last prompt, response, status, token usage, cost, and originating tab for every LLM call.
 		// NW.GEN4: callAI() SHALL be the sole gateway for all LLM calls, enforcing: API key validation, loading indicator toggling, execution HUD updates, request log updates, and JSON response parsing.
-		// NW.GEN5: Session export SHALL produce a schema-versioned JSON envelope (schemaVersion: '1.0') containing novelData and metadata; import SHALL normalise either the envelope or bare novelData format.
+		// NW.GEN5: Session export SHALL produce a schema-versioned JSON envelope (schemaVersion: '2.1', Story Core 2.1 since #181; 1.0 and 2.0 envelopes still import) containing novelData and metadata; import SHALL normalise either the envelope or bare novelData format.
 		// NW.GEN6: showTab() SHALL manage active tab CSS class, trigger tab-specific initialisation (e.g., updateBookTab, updateChapterSubpages), and update the nav bar active state.
 		// NW.GEN7: DOMContentLoaded SHALL initialise the app by calling showTab(1), syncCharacterEntries(), syncSubplotEntries(), renderPromptManagerTable(), and renderExecutionStatus().
 		// NW.GEN8: The app SHALL NOT store the API key in any persistent storage; it SHALL exist only in the DOM input and novelData for the lifetime of the page session.
@@ -1965,16 +1982,16 @@ let activeAICallCount = 0;
 			};
 			const dig = (s, n) => (typeof digestText === 'function' ? digestText(s || '', n) : clip(s, n));
 			switch (binder) {
-				case 'genre': return nd.genre || '';
-				case 'title': return nd.title || '';
-				case 'authorStyle': return nd.authorStyle || '';
+				case 'genre': return nwPromptRedact(nwStoredString(nd.genre));
+				case 'title': return nd.title ? (typeof nd.title === 'string' ? nwPromptRedact(nd.title) : nd.title) : '';
+				case 'authorStyle': return nwStoredString(nd.authorStyle).trim() ? nwAuthorTraitText() : '';
 				case 'numChapters': return nd.numChapters || (nd.chapterOutlines || []).length || '';
 				case 'chapterNum': return ch;
 				case 'bookTypeHint': return ctx.bookTypeHint || nd.bookType || '';
 				case 'storyArcDigest': return dig(nd.storyArc || '', max);
 				case 'plotDigest': return dig(nd.generalPlot || nd.plotOutline || '', max);
 				case 'settingDigest': return dig(nd.setting || '', max);
-				case 'styleGuideDigest': return dig(nd.styleGuide || '', max);
+				case 'styleGuideDigest': return dig(nwPromptRedact(nd.styleGuide || ''), max);
 				case 'authorsDigest': return dig(JSON.stringify(nd.authors || nd.selectedAuthors || []), max);
 				case 'worldBibleDigest':
 					return (typeof digestWorldBible === 'function'
@@ -2077,7 +2094,12 @@ let activeAICallCount = 0;
 			title: ['title', 'Title', 'bookTitle'],
 			genre: ['genre', 'Genre'],
 			authors: ['authors', 'authorList', 'AuthorList'],
-			improvements: ['improvements', 'suggestions', 'bookImprovements']
+			improvements: ['improvements', 'suggestions', 'bookImprovements'],
+			// #183 GMC-1a (PLAN-v3.0 §2a): exact-match aliases for the Want/Obstacle/Flaw/Stakes fields; first in list order wins.
+			goal: ['goal', 'want', 'Want', 'motivation'],
+			flaw: ['flaw', 'fear', 'flawOrFear'],
+			obstacle: ['obstacle', 'Obstacle'],
+			stakes: ['stakes', 'Stakes']
 		};
 
 		/** Stage progression: early = soft/optional; later = fail-closed required. */
@@ -2274,7 +2296,7 @@ let activeAICallCount = 0;
 		var NW_S1_SCHEMA_VERSION = 1;
 		var nwMigrateInProgress = false;
 		var nwOpaqueRngCurrent = null;
-		var NW_S1_KEYS = ['storyWorld', 'subplotsMeta', 'chapterFlags', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion'];
+		var NW_S1_KEYS = ['storyWorld', 'subplotsMeta', 'chapterFlags', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion', 'pressurePoint', 'genreSpec', 'styleProfile'];
 		var NW_S1_KEY_TYPES = {
 			storyWorld: 'object',
 			subplotsMeta: 'array',
@@ -2286,12 +2308,211 @@ let activeAICallCount = 0;
 			chapterThemeTags: 'array',
 			chapterScenes: 'array',
 			chapterIds: 'array',
-			nwSchemaVersion: 'number'
+			nwSchemaVersion: 'number',
+			pressurePoint: 'object',
+			genreSpec: 'object',
+			styleProfile: 'object'
 		};
 		var NW_S1_WHOLE_REPLACE = { genreProfiles: 1, structureTemplate: 1, immersionWeight: 1, arc: 1, subplots: 1, role: 1, setupRefs: 1 };
 		var NW_S1_LOCKED_ARRAYS = { concepts: 'id', rules: 'id', locations: 'id', systems: 'id', themes: 'id' };
-		var NW_S1_CHAR_KNOWN = ['name', 'backstory', 'arc', 'role', 'goal', 'flaw', 'notes', 'obligations', 'id', 'voice', 'relationships', 'explainerFor', 'knows'];
+		var NW_S1_CHAR_KNOWN = ['name', 'backstory', 'arc', 'role', 'goal', 'flaw', 'notes', 'obligations', 'id', 'voice', 'relationships', 'explainerFor', 'knows', 'obstacle', 'stakes']; // obstacle/stakes: documentation only (warn-only, never a filter)
 		var NW_S1_SCENE_MARKER_RE = /\[\[\s*scene\b|<<+\s*scene\b|<!--\s*scene\b/i;
+
+		// ---- #183 GMC-1b: genreSpec + styleProfile storage (PLAN v3.0 §11.2/§11.5/§11.6a). Schema and data only: nothing here is read by a prompt.
+		// Normalizers are lazy (run on read); absent keys stay absent until the user edits. Each function is self-contained (the v23 harness
+		// extracts them one by one). Off-list text is kept verbatim apart from end trimming; an id is set only on an exact match.
+		function nwGenreSpecNormalize(nd) {
+			var GENRE_IDS = ['scifi', 'fantasy', 'mystery', 'romance', 'historical', 'thriller', 'horror', 'western', 'literary'];
+			var txt = function (v) { return typeof v === 'string' ? v.trim() : ''; };
+			var tagged = function (v, ids) {
+				var t = txt(v && typeof v === 'object' ? v.text : v);
+				var sid = (v && typeof v === 'object' && typeof v.id === 'string' && ids.indexOf(v.id) >= 0) ? v.id : null;
+				return { text: t, id: sid || (ids.indexOf(t) >= 0 ? t : null) };
+			};
+			var strList = function (a) { return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }).map(function (x) { return x.trim(); }).filter(Boolean) : []; };
+			var g = (nd && nd.genreSpec && typeof nd.genreSpec === 'object' && !Array.isArray(nd.genreSpec)) ? nd.genreSpec : null;
+			var content = (g && g.content) ? tagged(g.content, GENRE_IDS) : tagged(txt(nd && nd.genre), GENRE_IDS);
+			var f = (g && g.facets && typeof g.facets === 'object') ? g.facets : {};
+			var facets = {};
+			['contentGenre', 'setting', 'time', 'tone', 'heat', 'age'].forEach(function (k) { facets[k] = tagged(f[k], []); });
+			var bisac = (g && Array.isArray(g.bisac)) ? g.bisac.filter(function (b) { return b && typeof b.code === 'string' && b.code.trim(); })
+				.map(function (b) { return { code: b.code.trim(), label: txt(b.label) }; }) : [];
+			return { content: content, subGenre: tagged(g && g.subGenre, []), bisac: bisac, facets: facets, tropes: strList(g && g.tropes) };
+		}
+		function nwAuthorRefNormalize(s) {
+			var t = typeof s === 'string' ? s.trim() : '';
+			var ids = (typeof defaultAuthors !== 'undefined' && defaultAuthors) ? Object.keys(defaultAuthors) : [];
+			return { text: t, id: ids.indexOf(t) >= 0 ? t : null, mode: 'attribute' };
+		}
+		function nwStyleProfileNormalize(nd) {
+			// legacy nd.styleGuide / nd.authorStyle are NEVER read here (V-T6; §11.2 comparableAuthors: not copied)
+			var s = (nd && nd.styleProfile && typeof nd.styleProfile === 'object' && !Array.isArray(nd.styleProfile)) ? nd.styleProfile : {};
+			var cap = function (v, n) { return Array.from(typeof v === 'string' ? v.trim() : '').slice(0, n).join(''); };
+			var strList = function (a) { return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }).map(function (x) { return x.trim(); }).filter(Boolean) : []; };
+			var num = function (v) { return (typeof v === 'number' && isFinite(v)) ? v : null; };
+			var obj = function (v) { return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; };
+			var pv = obj(s.pov), m = obj(s.metrics), lx = obj(s.lexicon), dd = obj(s.doDont), ea = s.emulateAuthor;
+			var ids = (typeof defaultAuthors !== 'undefined' && defaultAuthors) ? Object.keys(defaultAuthors) : [];
+			var out = {};
+			['voice', 'dictionRegister', 'sentenceRhythm', 'dialogueStyle', 'figurativeDensity'].forEach(function (k) { out[k] = cap(s[k], 1024); });
+			out.pov = { person: [1, 2, 3, 'mixed'].indexOf(pv.person) >= 0 ? pv.person : '', tense: ['past', 'present'].indexOf(pv.tense) >= 0 ? pv.tense : '',
+				distance: ['close', 'medium', 'distant'].indexOf(pv.distance) >= 0 ? pv.distance : '', perScene: pv.perScene === true };
+			out.metrics = {};
+			['sentenceLenMean', 'sentenceLenSd', 'dialogueRatio', 'descriptionDensity', 'fkGrade', 'profanity', 'heat'].forEach(function (k) { out.metrics[k] = num(m[k]); });
+			if (num(m.tolerance) !== null) out.metrics.tolerance = num(m.tolerance);
+			out.lexicon = { banned: strList(lx.banned), favored: strList(lx.favored) };
+			out.avoidList = strList(s.avoidList);
+			out.doDont = { do: strList(dd.do), dont: strList(dd.dont) };
+			out.samplePassage = cap(s.samplePassage, 2000);
+			out.comparableAuthors = Array.isArray(s.comparableAuthors) ? s.comparableAuthors.map(function (a) {
+				var r = nwAuthorRefNormalize(a && typeof a === 'object' ? a.text : a);
+				var aid = (a && typeof a === 'object' && typeof a.id === 'string' && ids.indexOf(a.id) >= 0) ? a.id : r.id; // N4: only an exact defaultAuthors key
+				return { text: r.text, id: aid, traits: cap(a && typeof a === 'object' ? a.traits : '', 1024) };
+			}).filter(function (a) { return a.text; }) : [];
+			out.emulateAuthor = ea ? nwAuthorRefNormalize(typeof ea === 'object' ? ea.text : ea) : { text: '', id: null, mode: 'attribute' };
+			out.source = ['user', 'ai'].indexOf(s.source) >= 0 ? s.source : '';
+			out.confirmedAt = typeof s.confirmedAt === 'string' ? s.confirmedAt.trim() : '';
+			return out;
+		}
+		function nwStyleProfileDigest(nd, max) {
+			// Planned API for GMC-2. Not called by any prompt in GMC-1b. Empty profile + empty guide -> '' (no default-author fallback, ever).
+			var p = nwStyleProfileNormalize(nd);
+			var sg = (nd && typeof nd.styleGuide === 'string') ? nd.styleGuide.trim() : '';
+			var deep = function (v) {
+				if (v === '' || v === null || v === false || v === undefined) return true;
+				if (Array.isArray(v)) return v.every(deep);
+				if (typeof v === 'object') return Object.keys(v).filter(function (k) { return k !== 'mode'; }).every(function (k) { return deep(v[k]); });
+				return false;
+			};
+			if (deep(p) && !sg) return '';
+			var parts = [];
+			['voice', 'dictionRegister', 'sentenceRhythm', 'dialogueStyle', 'figurativeDensity'].forEach(function (k) { if (p[k]) parts.push(k + ': ' + p[k]); });
+			if (p.pov.person !== '' || p.pov.tense) parts.push('pov: ' + p.pov.person + ' ' + p.pov.tense);
+			if (sg) parts.push('guide: ' + sg);
+			return Array.from(parts.join('; ')).slice(0, max || 400).join('');
+		}
+		// A13 (v2.6 M1/M2): the canonical author id is the defaultAuthors KEY; never derived from the display name.
+		function nwAuthorOptionValue(author) {
+			var ks = Object.keys(defaultAuthors);
+			for (var i = 0; i < ks.length; i++) { if (defaultAuthors[ks[i]] === author) return ks[i]; }
+			throw new Error('nwAuthorOptionValue: author not in defaultAuthors');
+		}
+		// Stored strings round-trip verbatim; any non-string (number, boolean, array, object, null, undefined) -> '' (schema: genre/authorStyle are strings).
+		function nwStoredString(v) {
+			// GMC-1b follow-up: any non-string (number, boolean, array, object, null) loads as ''.
+			return typeof v === 'string' ? v : '';
+		}
+		// GMC-2 F2: prompt-path redaction. Folds with the #181 nwFoldKeyText (shared fold untouched), compares against the live
+		// keys (nwBatchLiveKeys) both as-is and whitespace-stripped (prompt path only), and on a match replaces the WHOLE value with
+		// '[redacted]'. Returns a copy for the outgoing prompt; stored novelData fields are never written.
+		function nwPromptRedact(text) {
+			if (typeof text !== 'string' || !text) return text;
+			var keys = (typeof nwBatchLiveKeys === 'function') ? nwBatchLiveKeys() : [];
+			if (!keys.length || typeof nwFoldKeyText !== 'function') return text;
+			var ft = nwFoldKeyText(text), fj = ft.replace(/\s+/g, '');
+			for (var i = 0; i < keys.length; i++) {
+				var fk = nwFoldKeyText(keys[i]), fkj = fk.replace(/\s+/g, '');
+				if (fkj.length < 4) continue;
+				if (ft.indexOf(fk) >= 0 || fj.indexOf(fkj) >= 0) return '[redacted]';
+			}
+			return text;
+		}
+		/** GMC-2: novelData string field for a prompt (redacted copy); non-strings keep their old template form. */
+		function nwPG(name) { var v = novelData[name]; return typeof v === 'string' ? nwPromptRedact(v) : v; }
+		/** GMC-2 fix-1: title for a prompt (redacted copy); falsy keeps the old default, so key-free bytes are unchanged. */
+		function nwPT(def) { var v = novelData.title; if (!v) return def; return typeof v === 'string' ? nwPromptRedact(v) : v; }
+		/** GMC-2 F4: "a <genre>" without the double space when genre is an empty string. */
+		function nwGenreA() { var v = novelData.genre; if (typeof v === 'string' && !v.trim()) return 'a'; return 'a ' + nwPG('genre'); }
+		function nwHasAuthorStyle() { return !!nwStoredString(novelData.authorStyle).trim(); }
+		/** GMC-2 §11.9 V2: trait-only author text; never a living author's name. Traits are the book's own style guide
+		 *  (sent once, as the style guide digest); styleProfile consumption stays out of prompts (gmc1b G-NOPROMPT). */
+		function nwAuthorTraitText() { return nwStoredString(novelData.styleGuide).trim() ? 'per the style guide digest' : 'not specified'; }
+		function nwStylePhrase() { return nwHasAuthorStyle() ? 'in a trait-driven voice (' + nwAuthorTraitText() + ')' : 'in the style of ' + (novelData.authorStyle || 'generic'); }
+		function nwStyleInspired() { return nwHasAuthorStyle() ? 'trait-driven style (' + nwAuthorTraitText() + ')' : (novelData.authorStyle || 'generic') + '-inspired style'; }
+		function nwStyleLine() { return nwHasAuthorStyle() ? 'Style traits: ' + nwAuthorTraitText() : 'Style: ' + (novelData.authorStyle || 'generic'); }
+		/** GMC-2 A5: JSON example templates never carry the raw style guide or the author name. */
+		function nwA5Guide() { return nwStoredString(novelData.styleGuide) ? 'the style guide' : (novelData.styleGuide || 'default'); }
+		function nwA5Author() { return nwHasAuthorStyle() ? 'the chosen voice' : (novelData.authorStyle || 'generic'); }
+		function nwPressurePointLine() {
+			var pp = novelData && novelData.pressurePoint;
+			var t = (pp && typeof pp === 'object' && typeof pp.text === 'string') ? pp.text.trim() : '';
+			return t ? '- Pressure Point: ' + digestText(nwPromptRedact(t), 200) : '';
+		}
+		var NW_SUBGENRE_SUGGEST = {
+			scifi: ['Hard science fiction', 'Space opera', 'Cyberpunk', 'Military science fiction', 'Post-apocalyptic', 'Time travel', 'First contact'],
+			fantasy: ['Epic fantasy', 'Urban fantasy', 'Sword and sorcery', 'Dark fantasy', 'Historical fantasy', 'Cozy fantasy'],
+			mystery: ['Cozy mystery', 'Hard-boiled', 'Police procedural', 'Amateur sleuth', 'Locked room'],
+			romance: ['Contemporary romance', 'Historical romance', 'Paranormal romance', 'Romantic suspense', 'Romantic comedy'],
+			historical: ['Ancient world', 'Medieval', 'Regency', 'World War II', 'Saga'],
+			thriller: ['Psychological thriller', 'Legal thriller', 'Espionage', 'Techno-thriller', 'Domestic thriller'],
+			horror: ['Gothic', 'Cosmic horror', 'Supernatural', 'Folk horror', 'Psychological horror'],
+			western: ['Traditional western', 'Weird western', 'Frontier saga'],
+			literary: ['Coming of age', 'Family saga', 'Magical realism', 'Satire']
+		};
+		// Sub-genre combo: suggestions follow the genre option id; an unknown genre gets none (free text only).
+		function nwRefreshSubGenreSuggest() {
+			var dl = document.getElementById('nwSubGenreSuggest');
+			var gEl = document.getElementById('genre');
+			if (!dl) return;
+			var list = NW_SUBGENRE_SUGGEST[gEl ? String(gEl.value).trim() : ''] || [];
+			while (dl.firstChild) dl.removeChild(dl.firstChild);
+			for (var i = 0; i < list.length; i++) { var o = document.createElement('option'); o.value = list[i]; dl.appendChild(o); }
+		}
+		function nwRefreshAuthorSuggest() {
+			var dl = document.getElementById('nwAuthorSuggest');
+			if (!dl || typeof defaultAuthors === 'undefined') return;
+			while (dl.firstChild) dl.removeChild(dl.firstChild);
+			var ks = Object.keys(defaultAuthors);
+			for (var i = 0; i < ks.length; i++) { var o = document.createElement('option'); o.value = ks[i]; o.label = defaultAuthors[ks[i]].name; dl.appendChild(o); }
+		}
+		// Loader half of the Tab 1 combos: sub-genre text from genreSpec, authorStyleText = stored authorStyle verbatim.
+		function nwApplyStoryInfoCombos() {
+			var sg = document.getElementById('subGenre');
+			if (sg) sg.value = nwGenreSpecNormalize(novelData).subGenre.text;
+			nwRefreshSubGenreSuggest();
+			var at = document.getElementById('authorStyleText');
+			if (at) at.value = nwStoredString(novelData.authorStyle);
+			nwRefreshAuthorSuggest();
+		}
+		function nwGenreChanged() {
+			nwRefreshSubGenreSuggest();
+			if (typeof enableAuthorFetch === 'function') enableAuthorFetch();
+		}
+		// Typing an exact option value selects it in the picker; anything else leaves the picker on "fetch" and the text as typed.
+		function nwAuthorTyped() {
+			var t = document.getElementById('authorStyleText'), sel = document.getElementById('authorStyle');
+			if (!t || !sel) return;
+			var hit = Array.prototype.some.call(sel.options || [], function (o) { return o.value !== '' && o.value === t.value; });
+			sel.value = hit ? t.value : '';
+		}
+		// Save reads the combo first. A non-empty picker value wins only when the combo is empty or holds another option value
+		// (a later pick); typed off-list text is never replaced by the picker.
+		function nwCollectAuthorStyle() {
+			var t = document.getElementById('authorStyleText'), sel = document.getElementById('authorStyle');
+			var text = t ? t.value : '', picked = sel ? sel.value : '';
+			if (!t) return picked;
+			if (picked && picked !== text) {
+				var isOpt = text === '' || Array.prototype.some.call(sel.options || [], function (o) { return o.value !== '' && o.value === text; });
+				if (isOpt) return picked;
+			}
+			return text;
+		}
+		// genreSpec is written only when the user changed the sub-genre or the genre text of an existing genreSpec (absent stays absent; §11.5).
+		function nwCollectGenreSpec() {
+			var sgEl = document.getElementById('subGenre');
+			if (!sgEl) return;
+			var cur = nwGenreSpecNormalize(novelData);
+			var sub = String(sgEl.value || '').trim();
+			var has = novelData.genreSpec && typeof novelData.genreSpec === 'object' && !Array.isArray(novelData.genreSpec);
+			var genreText = nwStoredString(novelData.genre).trim();
+			var subChanged = sub !== cur.subGenre.text;
+			var contentChanged = has && genreText !== cur.content.text;
+			if (!subChanged && !contentChanged) return;
+			var next = has ? JSON.parse(JSON.stringify(novelData.genreSpec)) : {};
+			if (!has || contentChanged) next.content = nwGenreSpecNormalize({ genre: genreText }).content;
+			if (subChanged) next.subGenre = { text: sub, id: null };
+			novelData.genreSpec = next;
+		}
 
 		function nwOwnerLocked() {
 			if (nwMigrateInProgress) return false;
@@ -2422,7 +2643,14 @@ let activeAICallCount = 0;
 			return set;
 		}
 
+		// #167 B3: field names (never values) kept with the wrong type during one import; shown on screen after it.
+		var nwImportWrongTypeSink = null;
+		function nwNoteWrongTypeField(name) {
+			if (Array.isArray(nwImportWrongTypeSink) && nwImportWrongTypeSink.indexOf(name) < 0) nwImportWrongTypeSink.push(name);
+		}
+
 		function nwWarnWrongType(key, value) {
+			nwNoteWrongTypeField(String(key));
 			console.warn('normalizeImportedSessionData: ' + key + ' has wrong type; keeping as-is', value);
 		}
 
@@ -2505,6 +2733,7 @@ let activeAICallCount = 0;
 
 		function nwWarnNestedWrongTypes(sw) {
 			if (nwHasOwn(sw, 'systems') && sw.systems != null && !Array.isArray(sw.systems)) {
+				nwNoteWrongTypeField('storyWorld.systems');
 				console.warn('normalizeImportedSessionData: storyWorld.systems has wrong type; keeping as-is', sw.systems);
 			}
 		}
@@ -2527,11 +2756,113 @@ let activeAICallCount = 0;
 				if (Array.isArray(obligations)) out.obligations = obligations;
 				else out.obligations = obligations;
 			}
+			// #183 GMC-1a: Want/Obstacle/Flaw/Stakes are never trimmed (G-T7); an alias fills the canonical key only when it is absent.
+			var gmcFields = ['goal', 'obstacle', 'flaw', 'stakes'];
+			gmcFields.forEach(function (k) {
+				if (nwHasOwn(raw, k)) return;
+				var v = pickAliased(raw, k);
+				if (v != null && typeof v !== 'object') out[k] = String(v);
+			});
 			var name = String(out.name || '').trim();
 			var backstory = String(out.backstory || '').trim();
 			var arc = String(out.arc || '').trim();
-			if (!name && !backstory && !arc) return null;
+			if (!name && !backstory && !arc) {
+				// R-GMCONLY: keep a character that carries an id plus at least one non-empty GMC field.
+				var gmcOnly = out.id != null && String(out.id) !== '' && gmcFields.some(function (k) { return typeof out[k] === 'string' && out[k].length > 0; });
+				if (!gmcOnly) return null;
+			}
 			return out;
+		}
+
+		// ---- #183 GMC-1a storage helpers (PLAN-v3.0 §2, §5a). No prompt changes. ----
+		// Caps: 1024 code points (PLAN-v3.0 §2); fields: goal, obstacle, flaw, stakes.
+		/** Code-point cap for GMC free text: {ok, value, codePoints}. Refuses (never truncates) over the cap. */
+		function nwGmcClampField(str) {
+			if (str == null) return { ok: true, value: '', codePoints: 0 };
+			if (typeof str !== 'string') return { ok: false, value: str, codePoints: 0, reason: 'wrong type' };
+			var n = 0;
+			for (var it = str[Symbol.iterator](), r = it.next(); !r.done; r = it.next()) n++;
+			return n <= 1024 ? { ok: true, value: str, codePoints: n } : { ok: false, value: str, codePoints: n, reason: 'too long' };
+		}
+		/** Owner write for characters[].goal/obstacle/flaw/stakes. Writes only keys in the patch; '' is stored as ''. */
+		function nwCharacterGmcUpdate(id, patch, origin, target) {
+			origin = origin || 'user';
+			target = target || novelData;
+			if (typeof nwOwnerLocked === 'function' ? nwOwnerLocked() : (typeof nwBatchIsLocked === 'function' && nwBatchIsLocked())) return { ok: false, reason: 'locked' };
+			if (!target || !Array.isArray(target.characters)) return { ok: false, reason: 'no-characters' };
+			if (!patch || typeof patch !== 'object') return { ok: false, reason: 'bad-patch' };
+			var idx = target.characters.findIndex(function (c) { return c && c.id != null && c.id === id; });
+			if (idx < 0) return { ok: false, reason: 'missing-character' };
+			var keys = Object.keys(patch).filter(function (k) { return ['goal', 'obstacle', 'flaw', 'stakes'].indexOf(k) >= 0; });
+			if (keys.length !== Object.keys(patch).length) return { ok: false, reason: 'unknown-field' };
+			for (var i = 0; i < keys.length; i++) {
+				var c = nwGmcClampField(patch[keys[i]]);
+				if (!c.ok) return { ok: false, reason: c.reason, field: keys[i] };
+			}
+			var ch = Object.assign({}, target.characters[idx]);
+			keys.forEach(function (k) { ch[k] = patch[k] == null ? '' : patch[k]; });
+			target.characters[idx] = ch;
+			return { ok: true };
+		}
+		/** Owner write for top-level pressurePoint {text, backstoryRoot, protagonistId, source}; text/backstoryRoot capped. */
+		function nwPressurePointUpdate(patch, origin, target) {
+			origin = origin || 'user';
+			target = target || novelData;
+			if (typeof nwOwnerLocked === 'function' ? nwOwnerLocked() : (typeof nwBatchIsLocked === 'function' && nwBatchIsLocked())) return { ok: false, reason: 'locked' };
+			if (!patch || typeof patch !== 'object') return { ok: false, reason: 'bad-patch' };
+			var allowed = ['text', 'backstoryRoot', 'protagonistId', 'source'];
+			var keys = Object.keys(patch);
+			for (var i = 0; i < keys.length; i++) {
+				if (allowed.indexOf(keys[i]) < 0) return { ok: false, reason: 'unknown-field', field: keys[i] };
+				if (keys[i] === 'text' || keys[i] === 'backstoryRoot') { var c = nwGmcClampField(patch[keys[i]]); if (!c.ok) return { ok: false, reason: c.reason, field: keys[i] }; }
+			}
+			var pp = (target.pressurePoint && typeof target.pressurePoint === 'object' && !Array.isArray(target.pressurePoint)) ? Object.assign({}, target.pressurePoint) : {};
+			keys.forEach(function (k) { pp[k] = patch[k] == null ? '' : patch[k]; });
+			if (!nwHasOwn(patch, 'source') && !pp.source) pp.source = origin === 'ai' ? 'ai' : (origin === 'import' ? 'import' : 'user');
+			target.pressurePoint = pp;
+			return { ok: true };
+		}
+		/** Owner write for subplotsMeta[index].echoes {part, mode, characterIds[], note}; note capped; index-aligned with subplots[]. */
+		function nwSubplotEchoesUpdate(index, echoes, origin, target) {
+			target = target || novelData;
+			if (typeof nwOwnerLocked === 'function' ? nwOwnerLocked() : (typeof nwBatchIsLocked === 'function' && nwBatchIsLocked())) return { ok: false, reason: 'locked' };
+			var subs = Array.isArray(target.subplots) ? target.subplots : [];
+			if (!(index >= 0 && index < subs.length)) return { ok: false, reason: 'bad-index' };
+			if (echoes != null && (typeof echoes !== 'object' || Array.isArray(echoes))) return { ok: false, reason: 'wrong type' };
+			if (echoes) {
+				if (echoes.part != null && ['want', 'obstacle', 'flaw', 'stakes'].indexOf(echoes.part) < 0) return { ok: false, reason: 'bad-part' };
+				if (echoes.mode != null && ['echoes', 'complicates'].indexOf(echoes.mode) < 0) return { ok: false, reason: 'bad-mode' };
+				if (echoes.characterIds != null && !Array.isArray(echoes.characterIds)) return { ok: false, reason: 'wrong type' };
+				var c = nwGmcClampField(echoes.note); if (!c.ok) return { ok: false, reason: c.reason, field: 'note' };
+			}
+			if (!Array.isArray(target.subplotsMeta)) target.subplotsMeta = [];
+			while (target.subplotsMeta.length < subs.length) target.subplotsMeta.push(null);
+			var meta = Object.assign({}, target.subplotsMeta[index] || {});
+			if (echoes) meta.echoes = Object.assign({}, echoes); else delete meta.echoes;
+			target.subplotsMeta[index] = meta;
+			return { ok: true };
+		}
+		/** Keep subplotsMeta index-aligned with subplots[] on delete ({op:'delete', index}) or reorder ({op:'reorder', order:[oldIndex...]}). */
+		function nwSubplotMetaRealign(nd, opts) {
+			if (!nd || !opts || !Array.isArray(nd.subplotsMeta)) return { ok: true, changed: false };
+			var meta = nd.subplotsMeta;
+			if (opts.op === 'delete') {
+				var i = opts.index;
+				if (!(i >= 0)) return { ok: false, reason: 'bad-index' };
+				if (i < meta.length) meta.splice(i, 1);
+				return { ok: true, changed: true };
+			}
+			if (opts.op === 'reorder') {
+				var order = opts.order;
+				if (!Array.isArray(order)) return { ok: false, reason: 'bad-order' };
+				var seen = {};
+				for (var k = 0; k < order.length; k++) { if (!(order[k] >= 0) || seen[order[k]]) return { ok: false, reason: 'bad-order' }; seen[order[k]] = 1; }
+				var copy = meta.slice();
+				nd.subplotsMeta = order.map(function (o) { return o < copy.length ? copy[o] : null; });
+				while (nd.subplotsMeta.length && nd.subplotsMeta[nd.subplotsMeta.length - 1] == null) nd.subplotsMeta.pop();
+				return { ok: true, changed: true };
+			}
+			return { ok: false, reason: 'bad-op' };
 		}
 
 		function nwCopySubplotMetaFromRaw(nd, raw, i) {
@@ -2539,6 +2870,7 @@ let activeAICallCount = 0;
 			if (nwHasOwn(nd, 'subplotsMeta') && !Array.isArray(nd.subplotsMeta)) {
 				if ((typeof NW_S1_KEEP_WRONG_TYPES === 'undefined' || NW_S1_KEEP_WRONG_TYPES)
 					&& (typeof NW_S1_KEEP_WRONG_SUBPLOTS_META === 'undefined' || NW_S1_KEEP_WRONG_SUBPLOTS_META)) {
+					nwNoteWrongTypeField('subplotsMeta');
 					console.warn('nwCopySubplotMetaFromRaw: subplotsMeta has wrong type; keeping as-is', nd.subplotsMeta);
 					return;
 				}
@@ -3087,7 +3419,10 @@ let activeAICallCount = 0;
 				? facts.items.map(function (it) { return { id: it.id, text: it.text, mustInclude: it.mustInclude }; }).sort(function (a, b) { return String(a.id || '').localeCompare(String(b.id || '')); })
 				: null;
 			var sceneIds = nwApprovedSceneIds(n, target);
-			return nwTextHash(JSON.stringify([bp, reqPart, items, sceneIds]));
+			// #167 C1: the AI plan request sends this chapter outline (same digest), so it is a plan input.
+			// Adding it changes every fingerprint: plans saved before this upgrade show stale once, by design.
+			var outline = digestText(String((target.chapterOutlines || [])[n - 1] || ''), 1000);
+			return nwTextHash(JSON.stringify([bp, reqPart, items, sceneIds, outline]));
 		}
 
 		function nwComputeWorldFrom(n, target) {
@@ -3165,11 +3500,15 @@ let activeAICallCount = 0;
 				}
 				if (Array.isArray(nd.characters)) {
 					var takenChars = new Set(nd.characters.map(function (c) { return c && c.id; }).filter(Boolean));
+					var seenChars = new Set();
 					nd.characters.forEach(function (c) {
 						if (!c || typeof c !== 'object') return;
+						// #183 GMC-1a (N1): a duplicate id on import keeps the first holder; later holders get a fresh id.
+						if (c.id && seenChars.has(String(c.id))) c.id = '';
+						if (c.id) seenChars.add(String(c.id));
 						if (!c.id) {
 							c.id = nwCharacterId(c.name, takenChars);
-							takenChars.add(c.id);
+							takenChars.add(c.id); seenChars.add(c.id);
 						}
 					});
 				}
@@ -3261,15 +3600,100 @@ let activeAICallCount = 0;
 			}
 		}
 
+		// #183 GMC-1a (B1): ids are minted when a card is created or filled (addCharacter, suggest, enrich).
+		function nwEnsureCardCharId(div, name) {
+			if (!div || !div.getAttribute) return null;
+			var cur = div.getAttribute('data-char-id');
+			if (cur) return cur;
+			var taken = new Set((Array.isArray(novelData.characters) ? novelData.characters : []).map(function (p) { return p && p.id; }).filter(Boolean).map(String));
+			var list = document.getElementById('characterList');
+			if (list) Array.from(list.getElementsByClassName('character')).forEach(function (d) { var v = d.getAttribute('data-char-id'); if (v) taken.add(v); });
+			var id = nwCharacterId(name || '', taken);
+			div.setAttribute('data-char-id', id);
+			return id;
+		}
+
+		// #183 GMC-1a: enrich reply -> character matching. Folding (NFD, strip combining marks, lowercase, trim,
+		// collapse spaces) is used ONLY to compare; stored names are never rewritten. Order: exact folded full name
+		// (must be a single card), then (one-word replies only) a first-name or surname token that matches exactly one card. Each card is
+		// matched at most once; later replies resolving to an already-matched card are skipped. Never by position.
+		function nwFoldName(n) {
+			return String(n == null ? '' : n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+		}
+		function nwMatchEnrichReplies(chars, replies) {
+			// #183 fix3 (I1): a multi-word reply needs an exact folded full-name match; the first-name/surname
+			// token rule applies only to one-word replies. Exact matches are resolved first for ALL replies, so
+			// an exact reply wins over a token reply whatever the reply order.
+			var list = Array.isArray(chars) ? chars : [];
+			var folded = list.map(function (c) { return nwFoldName(c && c.name); });
+			var hits = list.map(function () { return null; });
+			var rs = Array.isArray(replies) ? replies : [];
+			var fr = rs.map(function (r) { return nwFoldName(r && r.name); });
+			var state = rs.map(function () { return 'open'; });
+			fr.forEach(function (f, j) {
+				if (!f) { state[j] = 'skip'; return; }
+				var cand = [];
+				folded.forEach(function (cf, i) { if (cf && cf === f) cand.push(i); });
+				if (!cand.length) { if (f.indexOf(' ') >= 0) state[j] = 'skip'; return; }
+				if (cand.length !== 1 || hits[cand[0]]) { state[j] = 'skip'; return; }
+				hits[cand[0]] = rs[j]; state[j] = 'hit';
+			});
+			fr.forEach(function (f, j) {
+				if (state[j] !== 'open') return;
+				var cand = [];
+				folded.forEach(function (cf, i) {
+					if (!cf) return; var ct = cf.split(' ');
+					if (f === ct[0] || f === ct[ct.length - 1]) cand.push(i);
+				});
+				if (cand.length !== 1 || hits[cand[0]]) { state[j] = 'skip'; return; }
+				hits[cand[0]] = rs[j]; state[j] = 'hit';
+			});
+			var skipped = [];
+			fr.forEach(function (f, j) { if (state[j] === 'skip') skipped.push(f); });
+			return { hits: hits, skipped: skipped };
+		}
+		window.nwFoldName = nwFoldName;
+		window.nwMatchEnrichReplies = nwMatchEnrichReplies;
+
 		function nwCollectCharactersFromDom() {
 			var charList = document.getElementById('characterList');
 			if (!charList) return Array.isArray(novelData.characters) ? novelData.characters.slice() : [];
-			return Array.from(charList.getElementsByClassName('character')).map(function (c, i) {
-				var existing = (novelData.characters || [])[i] || {};
+			var nwPrevChars = Array.isArray(novelData.characters) ? novelData.characters : [];
+			var nwCards = Array.from(charList.getElementsByClassName('character'));
+			var nwCardId = function (c) { var v = c && c.getAttribute ? c.getAttribute('data-char-id') : (c && c.dataset ? c.dataset.charId : null); return v == null || v === '' ? null : String(v); };
+			// #183 GMC-1a: merge by id when the cards carry ids; fall back to index only when ids are absent (R-MIDCARD, R-DUPNAME).
+			// #183 GMC-1a (B1): a card with data-char-id merges with the stored record of that id. A card without an id
+			// takes the stored record at its position ONLY when that record has no id claimed by another card and the
+			// names match; otherwise it collects only its own DOM fields under a fresh id, so another character's
+			// hidden fields can never land on it (and no stored record is overwritten with an empty one).
+			var nwCardIds = new Set(nwCards.map(nwCardId).filter(function (v) { return v != null; }));
+			var nwTaken = new Set(nwPrevChars.map(function (p) { return p && p.id != null ? String(p.id) : null; }).filter(Boolean));
+			nwCardIds.forEach(function (v) { nwTaken.add(v); });
+			var nwNameOf = function (c) { var el = c.querySelector && c.querySelector('.charName'); return String((el && el.value) || '').trim().toLowerCase(); };
+			return nwCards.map(function (c, i) {
+				var existing = null;
+				var cid = nwCardId(c);
+				if (cid != null) existing = nwPrevChars.find(function (p) { return p && p.id != null && String(p.id) === cid; }) || null;
+				if (!existing) {
+					// No stored record carries this card's id (an id-less card, or one minted at add/suggest whose record was
+					// written by position before it got the id): take the record at this position only if it has no id
+					// of its own and the names match.
+					var pos = nwPrevChars[i];
+					var nm = nwNameOf(c);
+					if (pos && nm && (pos.id == null || pos.id === '' || (cid == null && !nwCardIds.has(String(pos.id)))) && String(pos.name || '').trim().toLowerCase() === nm) existing = pos;
+				}
+				if (!existing) existing = {};
+				var newId = cid != null ? cid : (existing.id != null && existing.id !== '' ? String(existing.id) : null);
+				if (newId == null && typeof nwCharacterId === 'function') {
+					var nmEl = c.querySelector && c.querySelector('.charName');
+					newId = nwCharacterId((nmEl && nmEl.value) || '', nwTaken); nwTaken.add(newId);
+				}
+				if (newId != null && cid == null && c.setAttribute) c.setAttribute('data-char-id', newId);
 				var domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 				var domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 				var domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
 				var merged = Object.assign({}, existing);
+				if (newId != null && (merged.id == null || merged.id === '')) merged.id = newId;
 				if (domName) merged.name = domName;
 				else if (!nwHasOwn(merged, 'name')) merged.name = existing.name || '';
 				if (domBack) merged.backstory = domBack;
@@ -3296,6 +3720,11 @@ let activeAICallCount = 0;
 		window.nwSetOpaqueRng = nwSetOpaqueRng;
 		window.nwStoryWorldUpdate = nwStoryWorldUpdate;
 		window.nwCharacterKnowsUpdate = nwCharacterKnowsUpdate;
+		window.nwGmcClampField = nwGmcClampField;
+		window.nwCharacterGmcUpdate = nwCharacterGmcUpdate;
+		window.nwPressurePointUpdate = nwPressurePointUpdate;
+		window.nwSubplotEchoesUpdate = nwSubplotEchoesUpdate;
+		window.nwSubplotMetaRealign = nwSubplotMetaRealign;
 		window.nwChapterThemeTagsUpdate = nwChapterThemeTagsUpdate;
 		window.nwRequiredFactsUpsert = nwRequiredFactsUpsert;
 		window.nwRequiredFactsFromLegacy = nwRequiredFactsFromLegacy;
@@ -4340,7 +4769,7 @@ let activeAICallCount = 0;
 			authorSelect.innerHTML = '';
 			Object.values(defaultAuthors).forEach(author => {
 				const option = document.createElement('option');
-				option.value = author.name.toLowerCase().replace(/\s+/g, '');
+				option.value = nwAuthorOptionValue(author);
 				option.textContent = author.name;
 				authorSelect.appendChild(option);
 			});
@@ -4356,6 +4785,9 @@ let activeAICallCount = 0;
 	    function updateStyleGuide() {
 	        const authorStyle = document.getElementById('authorStyle').value;
 	        const styleGuideTextarea = document.getElementById('styleGuide');
+	        // #183 GMC-1b: a pick (user or programmatic) is mirrored into the authorStyleText combo; an empty pick leaves typed text alone.
+	        const authorTextEl = document.getElementById('authorStyleText');
+	        if (authorStyle && authorTextEl) authorTextEl.value = authorStyle;
 	        if (defaultAuthors[authorStyle]) {
 	            styleGuideTextarea.value = defaultAuthors[authorStyle].styleGuide;
 	        } else if (!authorStyle) {
@@ -4384,7 +4816,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: 'user',
 		            content: [
-		                `List 100 authors suited to drafting a ${genre} book, ranked most interesting first as style models for that book type:`,
+		                `List 100 authors suited to drafting a ${nwPromptRedact(genre)} book, ranked most interesting first as style models for that book type:`,
 		                'Stay generic to the selected genre / book type — do not force unrelated subgenres.',
 		                'Prioritize: (1) distinctive voices strongly associated with this genre/book type, (2) writers who thoughtfully bend or hybridize that genre when it still serves this book type, (3) practical stylistic value for imitation, (4) then broader notable coverage.',
 		                'Include about 20 recent authors (active in the last 5 years) and about 80 across a longer historical period, still ranked by interest for this book type not pure fame.',
@@ -4417,7 +4849,7 @@ const genre = document.getElementById('genre').value;
 		        authorSelect.innerHTML = '';
 		        Object.values(defaultAuthors).forEach(author => {
 		            const option = document.createElement('option');
-		            option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		            option.value = nwAuthorOptionValue(author);
 		            option.textContent = author.name;
 		            authorSelect.appendChild(option);
 		        });
@@ -4489,7 +4921,7 @@ const genre = document.getElementById('genre').value;
 		        authorSelect.innerHTML = '';
 		        Object.values(defaultAuthors).forEach(author => {
 		            const option = document.createElement('option');
-		            option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		            option.value = nwAuthorOptionValue(author);
 		            option.textContent = author.name;
 		            authorSelect.appendChild(option);
 		        });
@@ -4516,7 +4948,7 @@ const genre = document.getElementById('genre').value;
 		        authorSelect.innerHTML = '';
 		        Object.values(defaultAuthors).forEach(author => {
 		            const option = document.createElement('option');
-		            option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		            option.value = nwAuthorOptionValue(author);
 		            option.textContent = author.name;
 		            authorSelect.appendChild(option);
 		        });
@@ -4642,7 +5074,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate a robust story arc (300-400 words) for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}", crafting a thematic backbone for a compelling narrative in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
+		                `Generate a robust story arc (300-400 words) for ${nwGenreA()} novel titled "${nwPT('Untitled')}", crafting a thematic backbone for a compelling narrative ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
 		                'Detail:',
 		                '- Core Concept: A universal, evocative premise (e.g., a world’s collapse, a quest for truth) with high stakes and emotional hooks, free of specific characters or settings.',
 		                '- Progression: A clear beginning (e.g., a catalyst shattering the status quo), middle (e.g., escalating revelations or conflicts), and end (e.g., transformative resolution or bittersweet closure), using vivid, genre-fitting language to convey tone and momentum.',
@@ -4652,7 +5084,7 @@ const genre = document.getElementById('genre').value;
 		                'Use the following example only as a format guide; do not replicate its specific content (e.g., settings, events):',
 		                'Example:',
 		                '{',
-		                `    "storyArc": "The narrative ignites with a ${novelData.genre}-infused rupture—perhaps a cosmic anomaly shattering a fragile peace—plunging existence into vivid uncertainty. The middle unfurls through cascading revelations, where each truth escalates the struggle with ${novelData.authorStyle || 'generic'}’s signature tension, drawing readers into a web of stakes. Themes of resilience (standing against collapse), identity (forging self in chaos), sacrifice (costs of survival), hope (light in despair), and redemption (healing old wounds) weave through, evolving from raw instinct to profound clarity. The end resolves in a ${novelData.styleGuide || 'default'}-shaped transformation—bittersweet or triumphant—leaving a world reborn yet scarred, a foundation for ${novelData.title || 'the novel'}’s rich tale."`,
+		                `    "storyArc": "The narrative ignites with a ${nwPG('genre')}-infused rupture—perhaps a cosmic anomaly shattering a fragile peace—plunging existence into vivid uncertainty. The middle unfurls through cascading revelations, where each truth escalates the struggle with ${nwA5Author()}’s signature tension, drawing readers into a web of stakes. Themes of resilience (standing against collapse), identity (forging self in chaos), sacrifice (costs of survival), hope (light in despair), and redemption (healing old wounds) weave through, evolving from raw instinct to profound clarity. The end resolves in a ${nwA5Guide()}-shaped transformation—bittersweet or triumphant—leaving a world reborn yet scarred, a foundation for ${nwPT('the novel')}’s rich tale."`,
 		                '}'
 		            ].join('\n')
 		        }
@@ -4727,7 +5159,7 @@ const genre = document.getElementById('genre').value;
 
 		    // Explicitly define variables to avoid scoping issues
 		    const genre = novelData.genre || 'scifi';
-		    const title = novelData.title || 'Untitled';
+		    const title = nwPT('Untitled');
 		    const storyArc = novelData.storyArc || 'No arc provided';
 		    const numChapters = novelData.numChapters || 10;
 		    const authorStyle = novelData.authorStyle || 'generic';
@@ -4740,7 +5172,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate a dynamic general plot (400-500 words) for a ${genre} novel titled "${title}" with story arc "${storyArc}", weaving a cohesive, gripping narrative across ${numChapters} chapters in the style of ${authorStyle} with style guide "${styleGuide}".`,
+		                `Generate a dynamic general plot (400-500 words) for a ${nwPromptRedact(genre)} novel titled "${title}" with story arc "${storyArc}", weaving a cohesive, gripping narrative across ${numChapters} chapters ${nwStylePhrase()} with style guide "${nwPromptRedact(styleGuide)}".`,
 		                'Include:',
 		                '- Main Conflict: A vivid, high-stakes struggle (e.g., rebellion, discovery) rooted in the arc, with clear external and internal dimensions.',
 		                '- Key Events: 4-6 pivotal moments (e.g., inciting incident, mid-point twist, climax) with evocative descriptions, driving plot and tension across beginning, middle, and end.',
@@ -4751,7 +5183,7 @@ const genre = document.getElementById('genre').value;
 		                'Use the following example only as a format guide; do not replicate its specific content (e.g., settings, events):',
 		                'Example:',
 		                '{',
-		                `    "generalPlot": "In a ${genre} realm shaped by ${authorStyle}’s ${styleGuide}-driven vision, a forbidden experiment—say, a rift in reality—unleashes chaos across ${numChapters} chapters. It begins with a thunderous breach, the air thick with static, plunging civilizations into ${storyArc}’s turmoil. Key events unfold: a desperate alliance forms (Ch. 3), a traitor’s reveal twists loyalties (Ch. 7), a relic’s power surges (Ch. 12), a climactic stand reshapes fate (Ch. 18), all in ${authorStyle}’s taut rhythm. Stakes loom—lose this fight, and every soul unravels into silence. Subplots weave in: a sect worships the rift as divine; a race seeks a sealing artifact; a shadow clings to a fading past; a truth buried in ruins surfaces. This tale pulses with ${styleGuide}’s evocative stakes, forging a novel of desperation and hope."`,
+		                `    "generalPlot": "In a ${nwPromptRedact(genre)} realm shaped by ${nwA5Author()}’s ${nwA5Guide()}-driven vision, a forbidden experiment—say, a rift in reality—unleashes chaos across ${numChapters} chapters. It begins with a thunderous breach, the air thick with static, plunging civilizations into ${storyArc}’s turmoil. Key events unfold: a desperate alliance forms (Ch. 3), a traitor’s reveal twists loyalties (Ch. 7), a relic’s power surges (Ch. 12), a climactic stand reshapes fate (Ch. 18), all in ${nwA5Author()}’s taut rhythm. Stakes loom—lose this fight, and every soul unravels into silence. Subplots weave in: a sect worships the rift as divine; a race seeks a sealing artifact; a shadow clings to a fading past; a truth buried in ruins surfaces. This tale pulses with ${nwA5Guide()}’s evocative stakes, forging a novel of desperation and hope."`,
 		                '}'
 		            ].join('\n')
 		        }
@@ -4832,7 +5264,7 @@ const genre = document.getElementById('genre').value;
 		        {
 		            role: "user",
 		            content: [
-		                `Generate a vivid setting (300-400 words) for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}" and plot "${novelData.generalPlot || 'No plot provided'}", crafting an immersive, integral world in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
+		                `Generate a vivid setting (300-400 words) for ${nwGenreA()} novel titled "${nwPT('Untitled')}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}" and plot "${novelData.generalPlot || 'No plot provided'}", crafting an immersive, integral world ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
 		                'Include:',
 		                '- Backdrop: A scalable, evocative setting (e.g., city, galaxy) that anchors the arc and plot, blending intimacy and expanse with 4-6 sensory details (e.g., echoing winds, glowing tech, damp decay) tied to its history, culture, or environment.',
 		                '- Unique Features: 3-4 distinctive elements (e.g., societal rituals, ancient relics, alien tech) with rich descriptions, shaping stakes, tone, and character interactions.',
@@ -4842,7 +5274,7 @@ const genre = document.getElementById('genre').value;
 		                'Use the following example only as a format guide; do not replicate its specific content (e.g., locations, features):',
 		                'Example:',
 		                '{',
-		                `    "setting": "In a ${novelData.genre} world sculpted by ${novelData.authorStyle || 'generic'}’s ${novelData.styleGuide || 'default'}-honed craft, the narrative unfolds across a fractured expanse where ${novelData.storyArc || 'the arc'} takes root. Towering bio-spires hum with life, their glow pulsing against a sky thick with metallic mist, while the ground trembles with forgotten machines’ echoes—a tapestry of decay and resilience. Unique features define it: a ritual of light renews hope yearly, crystalline archives whisper lost eras, a forbidden zone hums with alien resonance, and gravity wells twist the air’s texture. These echo ${novelData.generalPlot || 'the plot'}’s stakes, amplifying themes of survival and renewal in ${novelData.authorStyle || 'generic'}’s evocative lens, a stage for a tale both vast and intimate."`,
+		                `    "setting": "In a ${nwPG('genre')} world sculpted by ${nwA5Author()}’s ${nwA5Guide()}-honed craft, the narrative unfolds across a fractured expanse where ${novelData.storyArc || 'the arc'} takes root. Towering bio-spires hum with life, their glow pulsing against a sky thick with metallic mist, while the ground trembles with forgotten machines’ echoes—a tapestry of decay and resilience. Unique features define it: a ritual of light renews hope yearly, crystalline archives whisper lost eras, a forbidden zone hums with alien resonance, and gravity wells twist the air’s texture. These echo ${novelData.generalPlot || 'the plot'}’s stakes, amplifying themes of survival and renewal in ${nwA5Author()}’s evocative lens, a stage for a tale both vast and intimate."`,
 		                '}'
 		            ].join('\n')
 		        }
@@ -4926,7 +5358,7 @@ const genre = document.getElementById('genre').value;
 		    window.__lastSkillPack = packSkillInputs('tab2.scrapeBookInfoForCharacters', { novelData: novelData });
 
 	        const bookInfoParts = [
-	            novelData.title && `Title: ${novelData.title}`,
+	            novelData.title && `Title: ${nwPT('')}`,
 	            novelData.storyArc && `Story Arc: ${novelData.storyArc}`,
 	            novelData.generalPlot && `General Plot: ${novelData.generalPlot}`,
 	            novelData.setting && `Setting: ${novelData.setting}`,
@@ -4976,6 +5408,7 @@ const genre = document.getElementById('genre').value;
 	                        <label>Arc:</label><textarea class="charArc" placeholder="e.g., development path"></textarea>
 	                    `;
 	                    charList.appendChild(div);
+	                    if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, name);
 	                    added++;
 	                }
 	            });
@@ -5013,7 +5446,7 @@ const genre = document.getElementById('genre').value;
 		    console.log('Target:', targetCount, 'Complete:', completeCharacters.length, 'Name-only:', nameOnlyCharacters.length, 'Blank slots:', blankCount);
 
 		    let promptLines = [
-		        `You are creating characters for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
+		        `You are creating characters for ${nwGenreA()} novel titled "${nwPT('Untitled')}" ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
 		        `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		        `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		        `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
@@ -5057,7 +5490,7 @@ const genre = document.getElementById('genre').value;
 		        'Example:',
 		        '{',
 		        '    "characters": [',
-		        `        {"name": "SampleName", "backstory": "Born amidst ${novelData.setting || 'a unique setting'}’s glow, per ${novelData.styleGuide || 'default'}, they faced a ${novelData.generalPlot || 'plot'}-tied rift—metal clanged, shadows flickered, blood’s iron scent lingered. Driven by ${novelData.storyArc || 'the arc'}’s call—perhaps honor—they seek allies and defy foes, shaped by ${novelData.authorStyle || 'generic'}’s terse whispers. A quirk of tracing scars mirrors their past.", "arc": "Starting flawed yet bold in ${novelData.authorStyle || 'generic'}’s ${novelData.styleGuide || 'default'} lens, they clash with ${novelData.generalPlot || 'plot'}’s trials—betrayal in Ch. 4, truth in Ch. 8, sacrifice in Ch. ${novelData.numChapters || 10 - 1}—shaping a ${novelData.storyArc || 'arc'}-echoed end of renewal."}`,
+		        `        {"name": "SampleName", "backstory": "Born amidst ${novelData.setting || 'a unique setting'}’s glow, per ${nwA5Guide()}, they faced a ${novelData.generalPlot || 'plot'}-tied rift—metal clanged, shadows flickered, blood’s iron scent lingered. Driven by ${novelData.storyArc || 'the arc'}’s call—perhaps honor—they seek allies and defy foes, shaped by ${nwA5Author()}’s terse whispers. A quirk of tracing scars mirrors their past.", "arc": "Starting flawed yet bold in ${nwA5Author()}’s ${nwA5Guide()} lens, they clash with ${novelData.generalPlot || 'plot'}’s trials—betrayal in Ch. 4, truth in Ch. 8, sacrifice in Ch. ${novelData.numChapters || 10 - 1}—shaping a ${novelData.storyArc || 'arc'}-echoed end of renewal."}`,
 		        '    ]',
 		        '}'
 		    ];
@@ -5144,6 +5577,7 @@ const genre = document.getElementById('genre').value;
 		                div.querySelector('.charName').value.trim().toLowerCase() === (char.name || '').trim().toLowerCase()
 		            );
 		            if (matchDiv) {
+		                if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(matchDiv, char.name || '');
 		                matchDiv.querySelector('.charBackstory').value = char.backstory || '';
 		                matchDiv.querySelector('.charArc').value = char.arc || '';
 		            } else {
@@ -5161,6 +5595,7 @@ const genre = document.getElementById('genre').value;
 		        unmatchedNewChars.forEach((char, i) => {
 		            if (i < blankDivs.length) {
 		                const div = blankDivs[i];
+		                if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, char.name || '');
 		                div.querySelector('.charName').value = char.name || '';
 		                div.querySelector('.charBackstory').value = char.backstory || '';
 		                div.querySelector('.charArc').value = char.arc || '';
@@ -5175,7 +5610,7 @@ const genre = document.getElementById('genre').value;
 		        novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 		            ? nwCollectCharactersFromDom()
 		            : Array.from(charList.getElementsByClassName('character')).map((c, i) => {
-		            const existing = novelData.characters[i] || {};
+		            const existing = {}; /* #183 F2: never borrow another character's record by position */
 		            const domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 		            const domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 		            const domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
@@ -5221,13 +5656,13 @@ const genre = document.getElementById('genre').value;
 		    const numToRefine = novelData.characters.length;
 
 		    const promptLines = [
-		        `Refine exactly ${numToRefine} existing characters for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with the following details:`,
+		        `Refine exactly ${numToRefine} existing characters for ${nwGenreA()} novel titled "${nwPT('Untitled')}" with the following details:`,
 		        `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		        `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		        `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		        `- Existing Characters: ${JSON.stringify(digestCharacters(novelData.characters))}`,
 		        `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 3, 180))}`,
-		        `- Style: ${novelData.authorStyle || 'generic'}`,
+		        `- ${nwStyleLine()}`,
 		        `- Style Guide (digest): ${digestStyleGuide(novelData.styleGuide)}`,
 		        '',
 		        'For each character:',
@@ -5289,7 +5724,7 @@ const genre = document.getElementById('genre').value;
 		        novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 		            ? nwCollectCharactersFromDom()
 		            : Array.from(charList.getElementsByClassName('character')).map((c, i) => {
-		            const existing = novelData.characters[i] || {};
+		            const existing = {}; /* #183 F2: never borrow another character's record by position */
 		            const domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 		            const domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 		            const domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
@@ -5328,7 +5763,7 @@ const messages = [
 	           {
 	               role: 'user',
 	               content: [
-	                   `Generate ${numToGenerate} intricate subplots (300-400 words each) for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}", in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
+	                   `Generate ${numToGenerate} intricate subplots (300-400 words each) for ${nwGenreA()} novel titled "${nwPT('Untitled')}" with story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}", ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}".`,
 	                   'Each:',
 	                   '- Narrative Thread: Centers on named characters, expanding the main plot with a distinct arc (beginning, middle, resolution) across specific chapters (e.g., Ch. 3-6), enhancing stakes or emotional depth.',
 	                   '- Setting Immersion: Uses 4-6 sensory details (e.g., clanging machinery, glowing ruins) tied to the world’s culture, history, or tech, grounding the subplot with evocative imagery.',
@@ -5465,6 +5900,10 @@ const messages = [
 		    if (typeof nwRefuseAiIfLocked === 'function' && nwRefuseAiIfLocked('Enrich Characters')) return;
 		    if (typeof window !== 'undefined') window.__activeSkillId = 'tab2.enrichCharacters';
 		    collectData();
+		    if (Array.isArray(novelData.characters)) {
+		        const __taken = new Set(novelData.characters.map((c) => c && c.id).filter(Boolean).map(String));
+		        novelData.characters.forEach((c) => { if (c && typeof c === 'object' && (c.id == null || c.id === '')) { c.id = nwCharacterId(c.name || '', __taken); __taken.add(c.id); } });
+		    }
 		    if (!novelData.characters || !novelData.characters.length) {
 		        alert('No characters to enrich. Run Suggest Characters (Pass0 invent) first.');
 		        return;
@@ -5472,14 +5911,14 @@ const messages = [
 		    const floors = densityFloorsForBook(novelData);
 		    const before = scoreCastDensity(novelData.characters, { novelData: novelData });
 		    const promptLines = [
-		        `Enrich (densify) exactly ${novelData.characters.length} EXISTING characters for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}".`,
+		        `Enrich (densify) exactly ${novelData.characters.length} EXISTING characters for ${nwGenreA()} novel titled "${nwPT('Untitled')}".`,
 		        `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		        `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		        `- Setting/world (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		        `- World Bible: ${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible'}`,
 		        `- Existing Characters: ${JSON.stringify(digestCharacters(novelData.characters))}`,
 		        `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 4, 220))}`,
-		        `- Style: ${novelData.authorStyle || 'generic'}`,
+		        `- ${nwStyleLine()}`,
 		        '',
 		        'Rules:',
 		        '- Do NOT invent a new cast from scratch; deepen the provided names.',
@@ -5535,16 +5974,14 @@ const messages = [
 		    if (__schemaVal.failClosed && !__schemaVal.ok) {
 		        console.warn('Stage schema enrichCharacters', __schemaVal.failures);
 		    }
-		    const byName = {};
-		    refinedChars.forEach((ch) => {
-		        if (ch && ch.name) byName[String(ch.name).trim().toLowerCase()] = ch;
-		    });
+		    // #183 GMC-1a (F-b): folded-name match only (see nwMatchEnrichReplies); never by position.
+		    const __m1 = nwMatchEnrichReplies(novelData.characters || [], refinedChars);
+		    const __unmatched = new Set(__m1.skipped.map((n, k) => n || ('#' + k)));
 		    novelData.characters = (novelData.characters || []).map((existing, i) => {
-		        const key = String((existing && existing.name) || '').trim().toLowerCase();
-		        const hit = byName[key] || refinedChars[i] || null;
+		        const hit = __m1.hits[i];
 		        if (!hit) return existing;
 		        return Object.assign({}, existing, {
-		            name: hit.name || existing.name || '',
+		            name: (existing && existing.name) || hit.name || '',
 		            backstory: (typeof preferLongerField === 'function')
 		                ? preferLongerField(hit.backstory, existing.backstory)
 		                : (hit.backstory || existing.backstory || ''),
@@ -5557,8 +5994,9 @@ const messages = [
 		    if (charList) {
 		        const charDivs = Array.from(charList.getElementsByClassName('character'));
 		        novelData.characters.forEach((char, i) => {
-		            if (i >= charDivs.length) return;
-		            const div = charDivs[i];
+		            // #183 GMC-1a (F2): write back to the card carrying this character's id; position only for id-less cards.
+		            let div = (char && char.id != null) ? charDivs.find((d) => d.getAttribute('data-char-id') === String(char.id)) : null;
+		            if (!div) { if (i >= charDivs.length || charDivs[i].getAttribute('data-char-id')) return; div = charDivs[i]; if (char && char.id != null) div.setAttribute('data-char-id', String(char.id)); }
 		            const nameEl = div.querySelector('.charName');
 		            const bsEl = div.querySelector('.charBackstory');
 		            const arcEl = div.querySelector('.charArc');
@@ -5612,29 +6050,28 @@ const messages = [
 		                    : retryResp;
 		                const retryChars = (retryNorm && retryNorm.characters) || (retryResp && retryResp.characters) || [];
 		                if (!Array.isArray(retryChars) || !retryChars.length) continue;
-		                const byName2 = {};
-		                retryChars.forEach(function (ch) {
-		                    if (ch && ch.name) byName2[String(ch.name).trim().toLowerCase()] = ch;
-		                });
-		                novelData.characters = (novelData.characters || []).map(function (existing) {
-		                    const key = String((existing && existing.name) || '').trim().toLowerCase();
-		                    const upd = byName2[key];
+		                const __m2 = nwMatchEnrichReplies(novelData.characters || [], retryChars);
+		                __m2.skipped.forEach(function (n, k) { __unmatched.add(n || ('#r' + __retryN + '-' + k)); });
+		                novelData.characters = (novelData.characters || []).map(function (existing, i) {
+		                    const upd = __m2.hits[i];
 		                    if (!upd) return existing;
 		                    const prefer = (typeof preferLongerField === 'function') ? preferLongerField : function (a, b) { return (a && String(a).trim()) || b || ''; };
-		                    return {
+		                    // #183 GMC-1a (B1-R): keep id, GMC fields, role and every other stored key.
+		                    return Object.assign({}, existing, {
 		                        name: existing.name,
 		                        backstory: prefer(upd.backstory, existing.backstory),
 		                        arc: prefer(upd.arc, existing.arc),
 		                        obligations: Array.isArray(upd.obligations) && upd.obligations.length ? upd.obligations : (existing.obligations || [])
-		                    };
+		                    });
 		                });
 		                const list = document.getElementById('characterList');
 		                if (list) {
 		                    list.querySelectorAll('.character').forEach(function (div) {
 		                        const nameEl = div.querySelector('.charName');
 		                        const key = String((nameEl && nameEl.value) || '').trim().toLowerCase();
+		                        const cid = div.getAttribute('data-char-id');
 		                        const char = (novelData.characters || []).find(function (c) {
-		                            return String((c && c.name) || '').trim().toLowerCase() === key;
+		                            return cid ? (c && c.id != null && String(c.id) === cid) : String((c && c.name) || '').trim().toLowerCase() === key;
 		                        });
 		                        if (!char) return;
 		                        const bsEl = div.querySelector('.charBackstory');
@@ -5652,6 +6089,13 @@ const messages = [
 		    		    novelData.lastCastEnrich = { before: before, after: after, ts: new Date().toISOString(), retried: !!(after && after.passed) };
 		    window.__lastEnrichCast = novelData.lastCastEnrich;
 		    requestLog.status = after.passed ? 'Completed' : 'Completed (still below density floor)';
+		    // #183 GMC-1a (Engineering FIT): tell the user when reply entries could not be matched to a character.
+		    window.__lastEnrichUnmatched = { count: __unmatched.size, names: Array.from(__unmatched) };
+		    if (__unmatched.size) {
+		        const __msg = __unmatched.size + ' character' + (__unmatched.size === 1 ? '' : 's') + ' not matched, enrich again';
+		        requestLog.status += ' - ' + __msg;
+		        if (typeof nwToast === 'function') { try { nwToast(__msg); } catch (_) {} }
+		    }
 		    updateRequestLog();
 		    if (!after.passed) {
 		        console.warn('[enrichCharacters] still below floor', after.failures);
@@ -5679,7 +6123,7 @@ const messages = [
 		    const messages = [
 		        { role: 'system', content: getSkillSystemPrompt('tab3.enrichSubplots', 'You are a throughline densifier. Deepen existing subplots using cast + world + plot; do not invent-from-scratch pad.') },
 		        { role: 'user', content: [
-		            `Deepen exactly ${existing.length} EXISTING subplots for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}".`,
+		            `Deepen exactly ${existing.length} EXISTING subplots for ${nwGenreA()} novel titled "${nwPT('Untitled')}".`,
 		            `- Plot (digest): ${digestText(novelData.generalPlot || novelData.plotOutline || '', 360)}`,
 		            `- Setting/world: ${digestText(novelData.setting || '', 280)}`,
 		            `- World Bible: ${digestWorldBible(novelData.worldBible || novelData.world) || 'none'}`,
@@ -6123,11 +6567,21 @@ const messages = [
 
 		function digestCharacter(c) {
 			if (!c || !c.name) return null;
-			return {
+			const out = {
 				name: c.name,
 				arc: digestText(c.arc || '', 120),
 				backstory: digestText(c.backstory || '', 320)
 			};
+			// GMC-2 (B3 SHOW): compact goal/obstacle/flaw/stakes digest, key `gmc`, <=200 chars; omitted when all blank (M1).
+			const gmcParts = [['want', c.goal], ['obstacle', c.obstacle], ['flaw', c.flaw], ['stakes', c.stakes]]
+				.filter(x => typeof x[1] === 'string' && x[1].trim()).map(x => x[0] + ': ' + x[1].trim().replace(/\s+/g, ' '));
+			if (gmcParts.length) {
+				// B1: redact the full value first, then cut (same order as _trimExcerpt), so a key straddling the cut never ships a prefix.
+				const full = gmcParts.join('; ');
+				const g0 = typeof nwPromptRedact === 'function' ? nwPromptRedact(full) : full;
+				out.gmc = Array.from(g0).slice(0, 200).join('');
+			}
+			return out;
 		}
 
 		function digestCharacters(list, limit = 24) {
@@ -6147,10 +6601,15 @@ const messages = [
 		}
 
 		function digestSubplots(subplots, n = 3, maxEach = 180) {
-			return (subplots || []).map(subplotToPlainText).filter(Boolean).slice(0, n).map((text, i) => ({
-				id: i + 1,
-				summary: digestText(text, maxEach)
-			}));
+			const meta = (typeof novelData !== 'undefined' && novelData && subplots === novelData.subplots && Array.isArray(novelData.subplotsMeta)) ? novelData.subplotsMeta : [];
+			return (subplots || []).map((s, j) => ({ text: subplotToPlainText(s), j })).filter(x => x.text).slice(0, n).map((x, i) => {
+				const out = { id: i + 1, summary: digestText(x.text, maxEach) };
+				const e = meta[x.j] && meta[x.j].echoes;
+				if (e && typeof e === 'object' && typeof e.part === 'string' && e.part) {
+					out.echo = digestText(nwPromptRedact((e.mode || 'echoes') + ' ' + e.part + (typeof e.note === 'string' && e.note.trim() ? ': ' + e.note.trim() : '')), 100);
+				}
+				return out;
+			});
 		}
 
 		function digestWorldBible(wb, maxSummary = 320) {
@@ -6170,7 +6629,7 @@ const messages = [
 		}
 
 		function digestStyleGuide(text) {
-			return digestText(text || '', 400);
+			return digestText(nwPromptRedact(text || ''), 400);
 		}
 
 		/** Prefer annotated plotOutline when generalPlot is empty (packing alignment). */
@@ -6314,11 +6773,11 @@ const messages = [
 			}
 			return {
 				schemaVersion: '0.1',
-				projectId: novelData.title || 'untitled',
+				projectId: nwPT('untitled'),
 				query: {
 					goal: 'chapter-obligations',
 					filters: {
-						genre: novelData.genre || '',
+						genre: nwPromptRedact(nwStoredString(novelData.genre)),
 						chapter: chapterNum,
 						characterIds: (novelData.characters || []).map(function (c) { return c && c.name; }).filter(Boolean),
 						themes: [],
@@ -6982,9 +7441,9 @@ const messages = [
 return c && c.name && c.backstory && c.arc; });
 			const lines = [];
 			if (part === 1) {
-				lines.push('Generate the first half of Chapter ' + chapterNum + ' (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for a ' + (novelData.genre || '') + ' novel titled "' + (novelData.title || 'Untitled') + '" with the following details:');
+				lines.push('Generate the first half of Chapter ' + chapterNum + ' (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for ' + nwGenreA() + ' novel titled "' + nwPT('Untitled') + '" with the following details:');
 			} else {
-				lines.push('Continue Chapter ' + chapterNum + ' from this first half to complete the second half (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for a ' + (novelData.genre || '') + ' novel titled "' + (novelData.title || 'Untitled') + '":');
+				lines.push('Continue Chapter ' + chapterNum + ' from this first half to complete the second half (rough guide ~' + halfBand + ' words — guide only, NOT a pad quota) for ' + nwGenreA() + ' novel titled "' + nwPT('Untitled') + '":');
 				lines.push('- **First Half:** ' + (opts.firstHalf || ''));
 			}
 			lines.push('- **Story Arc (digest):** ' + digestText(novelData.storyArc || 'No arc provided', 280));
@@ -7240,8 +7699,9 @@ return c && c.name && c.backstory && c.arc; });
 					if (!present && blueprintWins) {
 						nwPushPlanConflict(chapterNum, 'Cast conflict: ' + name + ' stays on the page.');
 						castOut.push(name);
-					} else if (present || !blueprintWins) {
-						if (present) castOut.push(name);
+					} else {
+						// #167 C2-1: on the false path a blueprint-only name stays; plan-only names merge below.
+						castOut.push(name);
 					}
 				});
 				if (!blueprintWins) planCast.forEach(function (p) {
@@ -7249,7 +7709,6 @@ return c && c.name && c.backstory && c.arc; });
 					var have = castOut.some(function (c) { return String(c).toLowerCase() === pl || pl.indexOf(String(c).toLowerCase()) >= 0; });
 					if (!have) castOut.push(p);
 				});
-				if (!blueprintWins) castOut = planCast.slice();
 				if (castOut.length) add('cast', '- On-page cast: ' + castOut.join('; ') + '; each speaks or acts');
 				var planBeats = planItems.filter(function (it) { return it && it.kind === 'beat'; });
 				(planBeats.length ? planBeats.map(function (it) { return it.label; }) : beatTexts).forEach(function (b) { add('beat', '- Beats: ' + b); });
@@ -7439,7 +7898,7 @@ return c && c.name && c.backstory && c.arc; });
 			return items;
 		}
 
-		function nwStoreWritingPlan(n, items, builtBy, builtFrom) {
+		function nwStoreWritingPlan(n, items, builtBy, builtFrom, worldFrom) {
 			if (nwPlansAreLocked()) return { ok: false, reason: 'locked' };
 			if (!Array.isArray(novelData.chapterWritingPlans)) novelData.chapterWritingPlans = [];
 			var prev = novelData.chapterWritingPlans[n - 1];
@@ -7447,6 +7906,10 @@ return c && c.name && c.backstory && c.arc; });
 			if (prev && typeof prev === 'object' && !Array.isArray(prev) && prev.worldFrom) plan.worldFrom = prev.worldFrom;
 			plan.builtFrom = nwComputeBuiltFrom(n);
 			if (builtFrom != null) plan.builtFrom = builtFrom;
+			// #167 W1: an AI plan with worldBeat items carries the world fingerprint captured before callAI.
+			if (worldFrom !== undefined && plan.items.some(function (it) { return it && it.kind === 'worldBeat'; })) {
+				if (worldFrom) plan.worldFrom = worldFrom; else delete plan.worldFrom;
+			}
 			novelData.chapterWritingPlans[n - 1] = plan;
 			var old = document.getElementById('writingPlanPanel' + n);
 			if (old && old.parentNode) old.parentNode.replaceChild(nwRenderWritingPlanPanel(n), old);
@@ -7456,11 +7919,12 @@ return c && c.name && c.backstory && c.arc; });
 		async function nwBuildWritingPlanAI(n) {
 			var sent = [n];
 			var capturedFrom = nwComputeBuiltFrom(n);
+			var capturedWorld = nwComputeWorldFrom(n);
 			var response = null;
 			try {
 				response = await callAI([
 					{ role: 'system', content: (typeof getSkillSystemPrompt === 'function') ? getSkillSystemPrompt('tab5.buildWritingPlan', 'Return JSON only.') : 'Return JSON only.' },
-					{ role: 'user', content: 'Build a writing plan for chapter ' + sent.join(',') + '. Blueprint: ' + JSON.stringify(getChapterBlueprint(n) || null) }
+					{ role: 'user', content: 'Build a writing plan for chapter ' + sent.join(',') + '. Blueprint: ' + JSON.stringify(getChapterBlueprint(n) || null) + ' Chapter outline: ' + JSON.stringify(digestText(String((novelData.chapterOutlines || [])[n - 1] || ''), 1000)) }
 				], document.getElementById('tab5'), {
 					operationName: 'buildWritingPlan_' + n,
 					taskType: 'other',
@@ -7471,15 +7935,15 @@ return c && c.name && c.backstory && c.arc; });
 				});
 			} catch (e) {
 				if (typeof nwNotify === 'function') nwNotify('Writing plan AI failed for chapter ' + n + '; used the heuristic.', { level: 'warn' });
-				return nwStoreWritingPlan(n, nwHeuristicWritingPlan(n), 'heuristic', capturedFrom);
+				return nwStoreWritingPlan(n, nwHeuristicWritingPlan(n), 'heuristic', capturedFrom, capturedWorld);
 			}
 			var items = response && Array.isArray(response.items) ? response.items : null;
 			if (!items) {
 				if (typeof nwNotify === 'function') nwNotify('Writing plan AI returned no items for chapter ' + n + '; used the heuristic.', { level: 'warn' });
 				items = nwHeuristicWritingPlan(n);
-				return nwStoreWritingPlan(n, items, 'heuristic', capturedFrom);
+				return nwStoreWritingPlan(n, items, 'heuristic', capturedFrom, capturedWorld);
 			}
-			return nwStoreWritingPlan(n, items, 'ai', capturedFrom);
+			return nwStoreWritingPlan(n, items, 'ai', capturedFrom, capturedWorld);
 		}
 
 		async function nwBuildWritingPlan(n, opts) {
@@ -7695,9 +8159,9 @@ return c && c.name && c.backstory && c.arc; });
 			const includePacket = options.includePacket !== false;
 			const charSource = options.characters || novelData.characters || [];
 			const pack = {
-				title: novelData.title || 'Untitled',
-				genre: novelData.genre || '',
-				authorStyle: novelData.authorStyle || '',
+				title: nwPT('Untitled'),
+				genre: nwPromptRedact(nwStoredString(novelData.genre)),
+				authorStyle: nwHasAuthorStyle() ? nwAuthorTraitText() : '',
 				styleGuideDigest: digestStyleGuide(novelData.styleGuide),
 				storyArcDigest: digestText(novelData.storyArc || '', 280),
 				plotDigest: (typeof getPlotDigestText === 'function') ? getPlotDigestText(320) : digestText(novelData.plotOutline || novelData.generalPlot || '', 320),
@@ -8234,7 +8698,7 @@ return c && c.name && c.backstory && c.arc; });
 				excerpts.push({
 					refId: 'style-guide',
 					entityType: 'StyleExemplar',
-					text: _trimExcerpt(novelData.styleGuide, 500),
+					text: _trimExcerpt(nwPromptRedact(novelData.styleGuide), 500),
 					score: 0.7,
 					citations: []
 				});
@@ -8272,11 +8736,11 @@ return c && c.name && c.backstory && c.arc; });
 			}
 			return {
 				schemaVersion: '0.1',
-				projectId: novelData.title || 'untitled',
+				projectId: nwPT('untitled'),
 				query: {
 					goal: query.goal || 'chapter-draft',
 					filters: {
-						genre: novelData.genre || '',
+						genre: nwPromptRedact(nwStoredString(novelData.genre)),
 						chapter: query.chapter || 0,
 						characterIds: chars.map(c => c && c.name).filter(Boolean),
 						themes: [],
@@ -10379,7 +10843,7 @@ return c && c.name && c.backstory && c.arc; });
 				{
 					role: 'user',
 					content: [
-						`Audit continuity for Chapter ${chapterNum} of a novel titled "${novelData.title || 'Untitled'}".`,
+						`Audit continuity for Chapter ${chapterNum} of a novel titled "${nwPT('Untitled')}".`,
 						`Continuity mode: ${novelData.continuityStrictMode ? 'strict' : 'balanced'}`,
 						`Context pack: ${JSON.stringify(buildPromptContextPack({ chapterNum, includePacket: false, extra: { continuityPacket: packet } }))}`,
 						nwAuditFencedChapter(chapterText),
@@ -10595,7 +11059,7 @@ return c && c.name && c.backstory && c.arc; });
 			                'Use the following example only as a format guide; do not replicate its specific content (e.g., chapters, fixes):',
 			                '{',
 			                '    "improvements": [',
-			                `        "Pacing in early chapters lags due to heavy description, like a detailed scene slowing the flow, disrupting the ${novelData.genre} tone. Adjust by trimming excess, focusing on immediate stakes—like a tense moment tied to the plot—and weaving action to sustain momentum, aligning with themes like ${novelData.storyArc.split(' ').slice(0, 2).join(' ') || 'narrative stakes'}."`,
+			                `        "Pacing in early chapters lags due to heavy description, like a detailed scene slowing the flow, disrupting the ${nwPG('genre')} tone. Adjust by trimming excess, focusing on immediate stakes—like a tense moment tied to the plot—and weaving action to sustain momentum, aligning with themes like ${novelData.storyArc.split(' ').slice(0, 2).join(' ') || 'narrative stakes'}."`,
 			                '    ]',
 			                '}'
 			            ].join('\n')
@@ -10785,7 +11249,7 @@ return c && c.name && c.backstory && c.arc; });
 			        {
 			            role: 'user',
 			            content: [
-			                `Break down this suggested improvement for a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" into specific, actionable edits for characters, subplots, novel outlines, chapter outlines, and chapter content:`,
+			                `Break down this suggested improvement for ${nwGenreA()} novel titled "${nwPT('Untitled')}" into specific, actionable edits for characters, subplots, novel outlines, chapter outlines, and chapter content:`,
 			                `- **Improvement**: ${improvement.text}`,
 			                `- **Chapter Digests**: ${chaptersToSend || '[]'}`,
 			                `- **Characters**: ${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}`,
@@ -11137,7 +11601,7 @@ return c && c.name && c.backstory && c.arc; });
 
 		                const messages = [
 		                    { role: 'system', content: getSkillSystemPrompt('tab8.integrateBreakdown', 'You are a skilled fiction editor. Revise the provided chapter text to incorporate the listed improvements. Return ONLY the revised chapter text with no commentary, headers, or markdown code fences.') },
-		                    { role: 'user', content: 'Revise ' + chKey + ' of the ' + (novelData.genre || '') + ' novel "' + (novelData.title || 'Untitled') + '" to incorporate these improvements:\n\n' + chapterInstructions + '\n\nCurrent ' + chKey + ' text:\n' + currentText }
+		                    { role: 'user', content: 'Revise ' + chKey + ' of ' + nwGenreA().replace(/^a/, 'the') + ' novel "' + nwPT('Untitled') + '" to incorporate these improvements:\n\n' + chapterInstructions + '\n\nCurrent ' + chKey + ' text:\n' + currentText }
 		                ];
 
 		                requestLog.originTab = 'tab8';
@@ -11423,7 +11887,7 @@ return c && c.name && c.backstory && c.arc; });
 			        {
 			            role: 'user',
 			            content: [
-			                `Incorporate the following improvements into the outlines of a ${novelData.genre} novel:`,
+			                `Incorporate the following improvements into the outlines of ${nwGenreA()} novel:`,
 			                `- Improvements: ${improvements}`,
 			                `- Existing Novel Outline: ${novelData.novelOutline || 'None'}`,
 			                `- Existing Annotated Plot Outline: ${novelData.plotOutline || 'None'}`,
@@ -11456,7 +11920,7 @@ return c && c.name && c.backstory && c.arc; });
 
 
 		    // ---- NW.GEN: Session Import/Export Functions ----
-		    // NW.GEN.SES.1: exportSession() SHALL serialise novelData into a schema-versioned JSON envelope (schemaVersion: '1.0') and trigger a file download.
+		    // NW.GEN.SES.1: exportSession() SHALL serialise novelData into a schema-versioned JSON envelope (schemaVersion: '2.1', #181) and trigger a file download.
 		    // NW.GEN.SES.2: importSession() SHALL accept a JSON file, detect whether it is an envelope or bare novelData, normalise it, and restore the full UI state.
 // SEC-SWEEP #180 shared copy: begin
 		    // isSecretField + helpers below are a verbatim copy of HerbalBookForge.html (SEC-SWEEP #180); keep in sync
@@ -11530,6 +11994,49 @@ function isSecretField(k) { const n = normalizeName(k);
 
 // SEC-SWEEP #180 shared copy: end
 
+		    // #181 Story Core 2.1: NovelWriter session exports name this contract version (schema/story-core-2.1.json).
+		    const NW_STORY_CORE_VERSION = '2.1';
+		    const NW_IMPORT_SCHEMA_VERSIONS = ['1.0', '2.0', '2.1'];
+		    // #181 key hygiene for requestLog (object from NovelWriter, array from BookEditor exports).
+		    // Runs over property NAMES and string VALUES after a fold: every Default_Ignorable code point (ZWSP/ZWNJ/ZWJ/WJ/SHY/BOM,
+		    // bidi isolates and overrides, ALM, U+3164, tag characters, variation selectors ...) is stripped before AND after NFKD
+		    // (NFKD can emit one, e.g. U+3164 -> U+1160), full-width forms fold, combining marks drop, case is ignored.
+		    // B2: shared with nwFoldKeyText so the two folds cannot drift. The explicit bidi/ALM class is belt-and-braces;
+		    // Default_Ignorable already covers U+202A-202E, U+2066-2069 and U+061C.
+		    function nwStripIgnorables(v) {
+		        return String(v).replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/[\u061C\u202A-\u202E\u2066-\u2069]/g, '');
+		    }
+		    function nwFoldForRedaction(v) {
+		        let s = nwStripIgnorables(v);
+		        try { s = s.normalize('NFKD'); } catch (_) { /* no normalize */ }
+		        return nwStripIgnorables(s.replace(/\p{M}/gu, '')).toLowerCase();
+		    }
+		    const NW_RL_FORBIDDEN_NAMES = ['authorization', 'proxyauthorization', 'apikey', 'xapikey', 'headers', 'cookie', 'setcookie'];
+		    const NW_RL_SECRET_VALUE = /(?:\bbearer\s+\S|\bauthorization\s*[:=]|\bapi\s*[-_]?\s*key\s*[:=]|\bxai-[a-z0-9]{6,}|\bsk-(?:[a-z0-9]+-){0,3}[a-z0-9]{12,})/;
+		    // Names get no word boundary: a prefixed name such as 'p' + key must still drop.
+		    // F6: sk-proj- / sk-ant-api03- style keys: up to 3 hyphen-ended segments; each segment ends at '-', so no overlap (ReDoS-safe).
+		    const NW_RL_NAME_KEY_SHAPE = /(?:xai-(?=[a-z0-9]*[0-9])[a-z0-9]{16,}|sk-(?:[a-z0-9]+-){0,3}[a-z0-9]{12,})/;
+		    function nwRequestLogNameIsSecret(name) {
+		        const f = nwFoldForRedaction(name).replace(/[-_\s.]/g, '');
+		        // #181 B1: names are folded exactly like values and also tested against the value regex (key used as a name).
+		        return NW_RL_FORBIDDEN_NAMES.includes(f) || isSecretField(f) || isSecretField(name) || NW_RL_SECRET_VALUE.test(nwFoldForRedaction(name)) || NW_RL_NAME_KEY_SHAPE.test(nwFoldForRedaction(name));
+		    }
+		    // #181 final guard (modeled on M-STAB WP1 autosave): fold the whole serialized payload and fail closed on a
+		    // key-shaped match. Narrower than NW_RL_SECRET_VALUE on purpose: prose such as "bearer of" or "api key:" must not
+		    // block a manuscript export; only key-shaped tokens do.
+		    const NW_SERIALIZED_KEY_SHAPE = /(?:xai-(?=[a-z0-9]*[0-9])[a-z0-9]{16,}|\bsk-(?:[a-z0-9]+-){0,3}[a-z0-9]{12,}|\bbearer\s+[a-z0-9._~+\/-]{16,})/;
+		    function nwAssertNoKeyInSerialized(text, where) {
+		        if (NW_SERIALIZED_KEY_SHAPE.test(nwFoldForRedaction(text))) throw new Error((where || 'session') + ' payload rejected: key-shaped text found');
+		    }
+		    function nwRedactRequestLog(value) {
+		        if (Array.isArray(value)) return value.map(nwRedactRequestLog);
+		        if (typeof value === 'string') return NW_RL_SECRET_VALUE.test(nwFoldForRedaction(value)) ? '[REDACTED]' : value;
+		        if (!value || typeof value !== 'object') return value;
+		        return Object.fromEntries(Object.entries(value)
+		            .filter(([name]) => !nwRequestLogNameIsSecret(name))
+		            .map(([name, nested]) => [name, nwRedactRequestLog(nested)]));
+		    }
+
 		    // Export the entire session as JSON using the shared schema envelope.
 			function exportSession() {
 			    collectData();
@@ -11560,17 +12067,21 @@ function isSecretField(k) { const n = normalizeName(k);
 		        ...exportableNovelData
 		    } = novelData;
 		    const sessionData = stripSecretFields({
-			        schemaVersion: '1.0',
+			        schemaVersion: NW_STORY_CORE_VERSION,
+			        coreVersion: NW_STORY_CORE_VERSION,
 			        sourceTool: 'NovelWriter',
 			        sourceVersion: APP_VERSION,
 			        exportedAt: new Date().toISOString(),
+			        workType: 'fiction',
 			        novelData: {
 			            ...exportableNovelData,
-			            requestLog: { ...requestLog }
+			            requestLog: nwRedactRequestLog(Array.isArray(requestLog) ? requestLog.slice() : { ...requestLog })
 			        }
 			    });
 			    if (typeof nwTimingExportSnapshot === 'function') sessionData.nwTiming = nwTimingExportSnapshot();
-			    const blob = new Blob([JSON.stringify(stripSecretFields(sessionData), null, 2)], { type: 'application/json;charset=utf-8' });
+			    const exportText = JSON.stringify(stripSecretFields(sessionData), null, 2);
+			    nwAssertNoKeyInSerialized(exportText, 'export');
+			    const blob = new Blob([exportText], { type: 'application/json;charset=utf-8' });
 			    const url = window.URL.createObjectURL(blob);
 			    const a = document.createElement('a');
 			    a.href = url;
@@ -11593,12 +12104,12 @@ function isSecretField(k) { const n = normalizeName(k);
 		    if (removedFields.length) {
 		        warnings.push(`Sensitive fields removed: ${removedFields.join(', ')}. If the file was shared, rotate your API key at console.x.ai.`);
 		    }
-		    const isSchemaEnvelope = rawData && typeof rawData === 'object' && rawData.schemaVersion === '1.0' && rawData.novelData && typeof rawData.novelData === 'object';
+		    const isSchemaEnvelope = rawData && typeof rawData === 'object' && NW_IMPORT_SCHEMA_VERSIONS.includes(rawData.schemaVersion) && rawData.novelData && typeof rawData.novelData === 'object';
 		    const isLegacyEnvelope = rawData && typeof rawData === 'object' && rawData.novelData && typeof rawData.novelData === 'object';
 		    const isBareLegacy = rawData && typeof rawData === 'object' && typeof rawData.genre === 'string' && Array.isArray(rawData.chapters);
 
 		    if (!isSchemaEnvelope && !isLegacyEnvelope && !isBareLegacy) {
-		        throw new Error('Unsupported session format. Expected shared schema v1.0 or legacy NovelWriter export.');
+		        throw new Error('Unsupported session format. Expected shared schema v1.0, Story Core 2.0/2.1, or legacy NovelWriter export.');
 		    }
 
 		    let normalizedNovelData;
@@ -11623,9 +12134,31 @@ function isSecretField(k) { const n = normalizeName(k);
 
 		    normalizedNovelData = stripSecretFields(normalizedNovelData);
 		    normalizedRequestLog = stripSecretFields(normalizedRequestLog);
+		    // #181: Story Core 2.1 typed legacy fields. Wrong types are named on screen (#167 B3 keep-and-warn policy);
+		    // non-array list fields are already replaced with [] by the merge below.
+		    if (normalizedNovelData && typeof normalizedNovelData === 'object') {
+		        ['genre', 'title', 'storyArc', 'generalPlot', 'setting', 'authorStyle', 'styleGuide', 'author', 'bookText', 'outlineImprovements'].forEach(function (k) {
+		            if (normalizedNovelData[k] !== undefined && typeof normalizedNovelData[k] !== 'string') nwWarnWrongType(k, typeof normalizedNovelData[k]);
+		        });
+		        ['numChapters', 'chapterLength'].forEach(function (k) {
+		            var v = normalizedNovelData[k];
+		            if (v !== undefined && !(Number.isInteger(v) && v >= 0)) nwWarnWrongType(k, typeof v);
+		        });
+		        ['characters', 'subplots', 'chapterOutlines', 'chapterArcs', 'chapters', 'editedChapters', 'chapterBlueprints', 'bookImprovementsWithStatus'].forEach(function (k) {
+		            if (normalizedNovelData[k] !== undefined && !Array.isArray(normalizedNovelData[k])) nwWarnWrongType(k, typeof normalizedNovelData[k]);
+		        });
+		    }
+		    // #181: requestLog entries go through the name+value redaction on import as well as export.
+		    normalizedRequestLog = nwRedactRequestLog(normalizedRequestLog);
+		    if (normalizedNovelData && normalizedNovelData.requestLog !== undefined) normalizedNovelData = { ...normalizedNovelData, requestLog: nwRedactRequestLog(normalizedNovelData.requestLog) };
 		    const mergedNovelData = {
 		            ...novelData,
 		            ...normalizedNovelData,
+		            // GMC-1b A8/A13: a book without genre/authorStyle must not inherit the open book's (or the 'scifi' default).
+		            // GMC-2 N6/N2: genre is a string or '' (same typeof check as authorStyle). F5: styleGuide comes only from the imported book.
+		            genre: typeof normalizedNovelData.genre === 'string' ? normalizedNovelData.genre : '',
+		            styleGuide: typeof normalizedNovelData.styleGuide === 'string' ? normalizedNovelData.styleGuide : '',
+		            authorStyle: typeof normalizedNovelData.authorStyle === 'string' ? normalizedNovelData.authorStyle : '',
 		            authors: Array.isArray(normalizedNovelData.authors) ? normalizedNovelData.authors : [],
 		            characters: Array.isArray(normalizedNovelData.characters) ? normalizedNovelData.characters : [],
 		            subplots: Array.isArray(normalizedNovelData.subplots) ? normalizedNovelData.subplots : [],
@@ -11670,6 +12203,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		        if (!Object.prototype.hasOwnProperty.call(normalizedNovelData, 'chapterFlags')) {
 		            delete mergedNovelData.chapterFlags;
 		        } else if (!Array.isArray(normalizedNovelData.chapterFlags)) {
+		            nwNoteWrongTypeField('chapterFlags');
 		            console.warn('normalizeImportedSessionData: chapterFlags is not an array; keeping as-is', normalizedNovelData.chapterFlags);
 		            mergedNovelData.chapterFlags = normalizedNovelData.chapterFlags;
 		        } else {
@@ -11694,7 +12228,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		    if (typeof nwApplyS1KeyPassthrough === 'function') {
 		        nwApplyS1KeyPassthrough(mergedNovelData, normalizedNovelData);
 		    } else {
-		        ['storyWorld', 'subplotsMeta', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion'].forEach(function (key) {
+		        ['storyWorld', 'subplotsMeta', 'chapterWritingPlans', 'chapterRequirements', 'chapterRequiredFacts', 'chapterFingerprints', 'chapterThemeTags', 'chapterScenes', 'chapterIds', 'nwSchemaVersion', 'pressurePoint'].forEach(function (key) {
 		            if (!Object.prototype.hasOwnProperty.call(normalizedNovelData, key)) delete mergedNovelData[key];
 		        });
 		    }
@@ -11718,7 +12252,8 @@ function isSecretField(k) { const n = normalizeName(k);
 		    mergedNovelData.bookId = (typeof nwAutosaveIsBookId === 'function' ? nwAutosaveIsBookId(normalizedNovelData.bookId) : false) ? normalizedNovelData.bookId : nwAutosaveNewBookId();
 		    return {
 		        novelData: mergedNovelData,
-		        requestLog: {
+		        // #181: a BookEditor array-shaped requestLog stays an array (Story Core 2.1 object-or-array).
+		        requestLog: Array.isArray(normalizedRequestLog) ? normalizedRequestLog.slice() : {
 		            ...requestLog,
 		            ...normalizedRequestLog
 		        },
@@ -11734,12 +12269,13 @@ function isSecretField(k) { const n = normalizeName(k);
 		    document.getElementById('model').value = novelData.model || 'grok-4.7';
 		    ensureModelSelected();
 		    document.getElementById('maxTokens').value = novelData.maxTokens || 6000;
-		    document.getElementById('genre').value = novelData.genre || 'scifi';
+		    // #183 GMC-1b (A8): no coercion to scifi; the stored genre string is shown verbatim (missing -> '').
+		    document.getElementById('genre').value = nwStoredString(novelData.genre);
 		    const authorSelect = document.getElementById('authorStyle');
 		    authorSelect.innerHTML = '';
 		    Object.values(defaultAuthors).forEach(author => {
 		        const option = document.createElement('option');
-		        option.value = author.name.toLowerCase().replace(/\s+/g, '');
+		        option.value = nwAuthorOptionValue(author);
 		        option.textContent = author.name;
 		        authorSelect.appendChild(option);
 		    });
@@ -11755,7 +12291,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		    fetchOption.value = '';
 		    fetchOption.textContent = 'Fetch more authors';
 		    authorSelect.appendChild(fetchOption);
-		    authorSelect.value = novelData.authorStyle || '';
+		    authorSelect.value = nwStoredString(novelData.authorStyle);
+		    // #183 GMC-1b (A13): the combo keeps the stored value byte-for-byte, on-list or not.
+		    nwApplyStoryInfoCombos();
 		    document.getElementById('styleGuide').value = novelData.styleGuide || '';
 		    document.getElementById('title').value = novelData.title || '';
 		    document.getElementById('storyArc').value = novelData.storyArc || '';
@@ -11860,7 +12398,10 @@ function isSecretField(k) { const n = normalizeName(k);
 		        }
 		        try {
 		            const rawSessionData = JSON.parse(e.target.result);
+		            nwImportWrongTypeSink = [];
 		            const { novelData: importedNovelData, requestLog: importedRequestLog, importMode, warnings } = normalizeImportedSessionData(rawSessionData);
+		            // #181: fail closed before anything is applied if a key-shaped string survived normalize/redaction.
+		            nwAssertNoKeyInSerialized(JSON.stringify({ novelData: stripSecretFields(importedNovelData), requestLog: importedRequestLog }), 'import');
 		            const migratedNovelData = (typeof nwMigrateSession === 'function') ? nwMigrateSession(importedNovelData) : importedNovelData;
 		            const existingApiKey = document.getElementById('apiKey').value;
 		            // Slot 8b: nwTiming is envelope-level, display-only. Never merge into IndexedDB stats.
@@ -11888,6 +12429,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		                if (typeof nwBatchRefreshEstimate === 'function') nwBatchRefreshEstimate();
 		            }
 
+		            if (nwImportWrongTypeSink && nwImportWrongTypeSink.length) {
+		                nwNotify('Import kept fields with the wrong type: ' + nwImportWrongTypeSink.join(', ') + '. Check them before generating.', { level: 'warn', visible: true });
+		            }
 		            if (warnings.length > 0) {
 		                console.warn('Import completed with warnings:', warnings);
 		            }
@@ -11897,6 +12441,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		            console.error('Failed to import session:', error);
 		            if (error instanceof SyntaxError) {
 		                alert('Failed to import session: Invalid JSON file');
+		            } else if (error.message && error.message.includes('payload rejected')) {
+		                // F4: the fail-closed guard refused the file before anything was applied.
+		                alert('Import refused: the file contains key-shaped text. Nothing was loaded.');
 		            } else if (error.message && error.message.includes('Unsupported session format')) {
 		                alert(`Failed to import session: ${error.message}`);
 		            } else {
@@ -11904,6 +12451,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		                alert('Session imported with minor issues. Check console for details.');
 		            }
 		        } finally {
+		            nwImportWrongTypeSink = null;
 		            if (typeof nwBatchState !== 'undefined' && nwBatchState) {
 		                nwBatchState.importing = false;
 		                if (typeof nwBatchApplyLock === 'function') nwBatchApplyLock();
@@ -11950,7 +12498,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate comprehensive outlines for a ${novelData.genre} novel with ${novelData.numChapters || 10} chapters, using title "${novelData.title || 'Untitled'}", story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters))}", subplots "${JSON.stringify(digestSubplots(novelData.subplots, 4, 200)) || 'No subplots provided'}", world bible "${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible provided'}", in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}", existing novel outline "${novelData.novelOutline || 'None'}", plot outline "${novelData.plotOutline || 'None'}", arc outline "${novelData.storyArcOutline || 'None'}".`,
+		                `Generate comprehensive outlines for ${nwGenreA()} novel with ${novelData.numChapters || 10} chapters, using title "${nwPT('Untitled')}", story arc "${digestText(novelData.storyArc || 'No arc provided', 200)}", plot "${novelData.generalPlot || 'No plot provided'}", setting "${novelData.setting || 'No setting provided'}", characters "${JSON.stringify(digestCharacters(novelData.characters))}", subplots "${JSON.stringify(digestSubplots(novelData.subplots, 4, 200)) || 'No subplots provided'}", world bible "${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible provided'}", ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}", existing novel outline "${novelData.novelOutline || 'None'}", plot outline "${novelData.plotOutline || 'None'}", arc outline "${novelData.storyArcOutline || 'None'}".`,
 		                '- Novel Outline: 500-600 words, a sweeping summary of all chapters, detailing arc progression (beginning, middle, end) with 4-6 turning points, 3-4 subplot integrations, and 2-3 thematic pillars (e.g., hope, betrayal), rich with evocative stakes and tone.',
 		                '- Annotated Plot Outline: 600-750 words, chapter-by-chapter (1-2 events each) with escalating stakes, 4-6 subplot connections, and sensory details, ensuring narrative flow and tension in the selected style.',
 		                '- Annotated Story Arc Outline: 500-600 words, a thematic odyssey with 4-6 emotional beats per act (beginning, middle, end), linked to character arcs and subplots, no names, emphasizing universal resonance.',
@@ -12172,7 +12720,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		    novelData.chapterBlueprints = list;
 		    const before = scoreBeatCoverage(novelData, { chapterCap: cap });
 		    const promptLines = [
-		        'Enrich (densify) chapterBlueprints for "' + (novelData.title || 'Untitled') + '" (' + (novelData.genre || '') + ').',
+		        'Enrich (densify) chapterBlueprints for "' + nwPT('Untitled') + '"' + (nwStoredString(novelData.genre).trim() ? ' (' + nwPG('genre') + ')' : '') + '.',
 		        'Cap: exactly ' + cap + ' chapter blueprint objects (chapters 1..' + cap + ').',
 		        'Cast: ' + JSON.stringify((novelData.characters || []).map(function (c) { return c && c.name; }).filter(Boolean)),
 		        'Subplots: ' + JSON.stringify(typeof digestSubplots === 'function' ? digestSubplots(novelData.subplots, 4, 220) : (novelData.subplots || []).slice(0, 4)),
@@ -12402,13 +12950,14 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Generate a detailed outline and arc for Chapter ${chapterNum} of a ${novelData.genre} novel titled "${novelData.title || 'Untitled'}" with the following details (use provided info or generate where missing), in the style of ${novelData.authorStyle || 'generic'} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
+		                `Generate a detailed outline and arc for Chapter ${chapterNum} of ${nwGenreA()} novel titled "${nwPT('Untitled')}" with the following details (use provided info or generate where missing), ${nwStylePhrase()} with style guide digest "${digestStyleGuide(novelData.styleGuide)}":`,
 		                `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		                `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		                `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		                `- World Bible: ${digestWorldBible(novelData.worldBible || novelData.world) || 'No world bible provided'}`,
 		                `- Characters: ${JSON.stringify(digestCharacters(novelData.characters.filter(c => c.name && c.backstory && c.arc)))}`,
 		                `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 3, 180))}`,
+		                ...(nwPressurePointLine() ? [nwPressurePointLine()] : []),
 		                `- Novel Outline (digest): ${digestText(novelData.novelOutline || 'No outline provided', 400)}`,
 		                `- Annotated Plot Outline (digest): ${digestText(novelData.plotOutline || 'No plot outline provided', 400)}`,
 		                `- Annotated Story Arc Outline (digest): ${digestText(novelData.storyArcOutline || 'No arc outline provided', 400)}`,
@@ -12528,7 +13077,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		    novelData.chapterImprovements[chapterNum-1] = improvements;
 
 		    // Compute fallback values
-		    const title = novelData.title || "Untitled";
+		    const title = nwPT("Untitled");
 		    const storyArc = novelData.storyArc || "No arc provided";
 		    const generalPlot = novelData.generalPlot || "No plot provided";
 		    const setting = novelData.setting || "No setting provided";
@@ -12538,15 +13087,16 @@ function isSecretField(k) { const n = normalizeName(k);
 		    const plotOutline = novelData.plotOutline || "No plot outline provided";
 		    const arcOutline = novelData.storyArcOutline || "No arc outline provided";
 		    const chapterContent = currentContent || "None";
-		    const style = novelData.authorStyle || "nealstephenson"; // Default style
-		    const styleGuide = novelData.styleGuide || defaultAuthors["nealstephenson"].styleGuide;
+		    // GMC-2 A4: no default-author fallback; trait-only style line and redacted style digest, omitted when empty.
+		    const style = nwHasAuthorStyle() ? nwStyleLine() : '';
+		    const styleGuide = digestStyleGuide(nwStoredString(novelData.styleGuide));
 
 		    const messages = [
 		        { role: "system", content: getSkillSystemPrompt('tab4.updateChapterOutline', 'You are a creative writing assistant.') },
 		        {
 		            role: "user",
 		            content: [
-		                `Update the outline and arc for Chapter ${chapterNum} of a ${novelData.genre} novel titled "${title}" with the following details:`,
+		                `Update the outline and arc for Chapter ${chapterNum} of ${nwGenreA()} novel titled "${title}" with the following details:`,
 		                `- Story Arc: ${storyArc}`,
 		                `- Plot: ${generalPlot}`,
 		                `- Setting: ${setting}`,
@@ -12558,8 +13108,8 @@ function isSecretField(k) { const n = normalizeName(k);
 		                `- Annotated Story Arc Outline: ${arcOutline}`,
 		                `- Current Chapter Outline and Arc: ${chapterContent}`,
 		                `- Improvements to Incorporate: ${improvements}`,
-		                `- Style: ${style}`,
-		                `- Style Guide: ${styleGuide}`,
+		                ...(style ? [`- ${style}`] : []),
+		                ...(styleGuide ? [`- Style Guide (digest): ${styleGuide}`] : []),
 		                "Maintain consistency with the overall story arc, plot, and subplots.",
 		                "Return the response as a JSON object with this exact structure, without markdown code block markers:",
 		                "{",
@@ -14041,7 +14591,7 @@ function isSecretField(k) { const n = normalizeName(k);
 
 		    // Part 1 — blueprint-bound pack (obligations over pad quotas)
 		    const messagesPart1 = [
-			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${novelData.authorStyle || 'generic'}-inspired style, adaptable to any genre.`, chapterNum) },
+			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${nwStyleInspired()}, adaptable to any genre.`, chapterNum) },
 		        {
 		            role: 'user',
 		            content: buildGenerateChapterUserContent(chapterNum, 1, { continuityPacket: continuityPacket })
@@ -14090,7 +14640,7 @@ function isSecretField(k) { const n = normalizeName(k);
 
 		    // Part 2
 			const messagesPart2 = [
-			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${novelData.authorStyle || 'generic'}-inspired style, adaptable to any genre.`, chapterNum) },
+			    { role: 'system', content: getSkillSystemPrompt('tab5.generateChapter', `You are a creative writing assistant specializing in immersive, character-driven narratives with a ${nwStyleInspired()}, adaptable to any genre.`, chapterNum) },
 			    {
 			        role: 'user',
 			        content: buildGenerateChapterUserContent(chapterNum, 2, { continuityPacket: continuityPacket, firstHalf: chapterContent })
@@ -14322,6 +14872,7 @@ function isSecretField(k) { const n = normalizeName(k);
                 if (typeof alert === 'function') alert(msg);
             } else {
                 console.warn(msg);
+                if (opts.visible && typeof nwToast === 'function') nwToast(msg, 15000);
             }
         }
 
@@ -14562,6 +15113,14 @@ function isSecretField(k) { const n = normalizeName(k);
         }
 
         /** perChapter = mean real tokens of chapters generated by batches in this session, else maxTokens x passes. */
+        /** #167 C1-7: a chapter needs a plan build only when its plan is missing, empty, or stale. */
+        function nwBatchPlanNeedsBuild(n) {
+            var p = (typeof novelData !== 'undefined' && novelData && Array.isArray(novelData.chapterWritingPlans)) ? novelData.chapterWritingPlans[n - 1] : null;
+            var items = p && typeof p === 'object' ? (Array.isArray(p.items) ? p.items : (Array.isArray(p) ? p : [])) : [];
+            if (!items.length) return true;
+            return !!nwWritingPlanIsStale(n);
+        }
+
         function nwBatchEstimate(planned) {
             var w = nwBatchState.windows.filter(function (x) { return x && x.tokens > 0; });
             var perChapter;
@@ -14573,13 +15132,15 @@ function isSecretField(k) { const n = normalizeName(k);
                 perChapter = nwBatchMaxTokens() * nwBatchPasses();
                 source = 'fallback';
             }
-            var count = Number(planned) || 0;
+            var plannedList = Array.isArray(planned) ? planned : null;
+            var count = plannedList ? plannedList.length : (Number(planned) || 0);
             var total = perChapter * count;
             var planBuildCalls = 0;
             var buildEl = nwBatchEl('batchBuildPlansFirst');
             var aiEl = nwBatchEl('batchBuildPlansUseAI');
             if (buildEl && buildEl.checked && aiEl && aiEl.checked) {
                 planBuildCalls = count;
+                if (plannedList) planBuildCalls = plannedList.filter(nwBatchPlanNeedsBuild).length;
                 total += planBuildCalls * 1500;
             }
             var auditInputChars = 0;
@@ -14679,7 +15240,7 @@ function isSecretField(k) { const n = normalizeName(k);
         /** FIX7/FIX8/FIX9: comparison form for live-key matching - strip default-ignorables (ZWSP, SHY, WJ, ...), NFKD (full-width,
          *  long-s, Kelvin, and decomposes accented letters), lower case, then strip combining marks (after lower case:
          *  'İ'.toLowerCase() yields i + U+0307; NFKD splits U+00E9 into e + U+0301, which NFKC would have recomposed). */
-        function nwFoldKeyText(s) { s = String(s).replace(/\p{Default_Ignorable_Code_Point}/gu, ''); try { s = s.normalize('NFKD'); } catch (_) { /* no normalize */ } return s.toLowerCase().replace(/\p{M}/gu, ''); }
+        function nwFoldKeyText(s) { s = nwStripIgnorables(s); /* B2: shared helper, same DI strip as before */ try { s = s.normalize('NFKD'); } catch (_) { /* no normalize */ } return s.toLowerCase().replace(/\p{M}/gu, ''); }
         function nwBatchLiveKeys() {
             var out = [];
             try { var el = document.getElementById('apiKey'); if (el && typeof el.value === 'string') out.push(el.value.trim()); } catch (_) { /* no DOM */ }
@@ -14914,7 +15475,7 @@ function isSecretField(k) { const n = normalizeName(k);
             if (toEl) { toEl.max = String(n); if (!toEl.value || parseInt(toEl.value, 10) > n) toEl.value = String(n); }
             var o = nwBatchReadOptions();
             var plan = nwBatchPlan({ from: o.from, to: o.to }, o.regenerateExisting, [], null);
-            var est = nwBatchEstimate(plan.planned.length);
+            var est = nwBatchEstimate(plan.planned);
             var capEl = nwBatchEl('batchTokenCap');
             var hintEl = nwBatchEl('batchEstimateHint');
             if (hintEl) {
@@ -15216,7 +15777,7 @@ function isSecretField(k) { const n = normalizeName(k);
                     nwBatchApplyLock();
                     return { started: false, reason: 'empty-plan', skipped: plan.skipped };
                 }
-                var est = nwBatchEstimate(plan.planned.length);
+                var est = nwBatchEstimate(plan.planned);
                 var used = resume ? (Number(br.tokensUsed) || 0) : 0;
                 var defaultCap = Math.ceil(est.total * NW_BATCH.capFactor) + used;
                 // Resume keeps the saved run cap (also after restore/import) unless the user edited the cap input since.
@@ -15997,13 +16558,14 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Update Chapter ${chapterNum} (~${novelData.chapterLength} words) of a ${novelData.genre} novel with the following details, incorporating the specified improvements:`,
-		                `- Title: ${novelData.title || 'Untitled'}`,
+		                `Update Chapter ${chapterNum} (~${novelData.chapterLength} words) of ${nwGenreA()} novel with the following details, incorporating the specified improvements:`,
+		                `- Title: ${nwPT('Untitled')}`,
 		                `- Story Arc (digest): ${digestText(novelData.storyArc || 'No arc provided', 280)}`,
 		                `- Plot (digest): ${digestText(novelData.generalPlot || 'No plot provided', 320)}`,
 		                `- Setting (digest): ${digestText(novelData.setting || 'No setting provided', 280)}`,
 		                `- Characters: ${JSON.stringify(digestCharacters(novelData.characters))}`,
 		                `- Subplots: ${JSON.stringify(digestSubplots(novelData.subplots, 3, 180))}`,
+		                ...(nwPressurePointLine() ? [nwPressurePointLine()] : []),
 		                `- Novel Outline (digest): ${digestText(novelData.novelOutline || 'No outline provided', 400)}`,
 		                `- Annotated Plot Outline (digest): ${digestText(novelData.plotOutline || 'No plot outline provided', 400)}`,
 		                `- Annotated Story Arc Outline (digest): ${digestText(novelData.storyArcOutline || 'No arc outline provided', 400)}`,
@@ -16012,7 +16574,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		                `- Previous Chapters: ${trimmedContext || 'No previous content'}`,
 		                `- Current Chapter Content: ${currentContent || 'No current content'}`,
 		                `- Improvements to Incorporate: ${improvements || 'None'}`,
-		                `- Style: ${novelData.authorStyle || 'generic'}`,
+		                `- ${nwStyleLine()}`,
 		                `- Style Guide (digest): ${digestStyleGuide(novelData.styleGuide)}`,
 		                'Maintain consistency with the overall story arc, chapter outlines, and character arcs.',
 		                'Return the response as a JSON object with this exact structure, without markdown code block markers:',
@@ -16065,12 +16627,12 @@ function isSecretField(k) { const n = normalizeName(k);
 		        {
 		            role: 'user',
 		            content: [
-		                `Suggest story info for a ${novelData.genre} novel with the following details (use provided info or generate where missing):`,
-		                `- Title: ${novelData.title || 'Suggest a title'}`,
+		                `Suggest story info for ${nwGenreA()} novel with the following details (use provided info or generate where missing):`,
+		                `- Title: ${nwPT('Suggest a title')}`,
 		                `- Story Arc: ${novelData.storyArc || 'Suggest a story arc'}`,
 		                `- General Plot: ${novelData.generalPlot || 'Suggest a general plot'}`,
 		                `- Setting: ${novelData.setting || 'Suggest a setting'}`,
-		                `- Style: ${novelData.authorStyle || 'generic'}`,
+		                `- ${nwStyleLine()}`,
 		                '',
 		                'Requirements:',
 		                '- **Title**: A unique, evocative title (5-10 words) reflecting the genre and thematic tone.',
@@ -16179,6 +16741,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		        <label>Arc:</label><textarea class="charArc" placeholder="e.g., development path"></textarea>
 		    `;
 		    charList.appendChild(div);
+			if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, '');
 			const numCharactersInput = document.getElementById('numCharacters');
 			numCharactersInput.value = String((parseInt(numCharactersInput.value || '0', 10) || 0) + 1);
 			updateCharacterCounter();
@@ -16207,12 +16770,14 @@ function isSecretField(k) { const n = normalizeName(k);
 				div.querySelector('.charBackstory').value = (char && char.backstory) || '';
 				div.querySelector('.charArc').value = (char && char.arc) || '';
 				if (char && char.role != null) div.dataset.role = String(char.role);
+				if (char && char.id != null && char.id !== '') div.setAttribute('data-char-id', String(char.id));
 				charList.appendChild(div);
 			});
 			if (typeof updateCharacterCounter === 'function') updateCharacterCounter();
 			return list.length;
 		}
 		window.renderCharacters = renderCharacters;
+		window.nwEnsureCardCharId = nwEnsureCardCharId;
 
 		function runCastSyncSmoke() {
 			const el = document.getElementById('tokenCostSmokeResult') || document.getElementById('c1SmokeResult');
@@ -16256,6 +16821,7 @@ function isSecretField(k) { const n = normalizeName(k);
 		            <label>Arc:</label><textarea class="charArc" placeholder="e.g., development path"></textarea>
 		        `;
 		        charList.appendChild(div);
+		        if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(div, '');
 		        entries = charList.querySelectorAll('.character');
 		    }
 		    // Remove entries from the bottom if needed (only remove blank ones first, then any)
@@ -16345,12 +16911,13 @@ function isSecretField(k) { const n = normalizeName(k);
 	       novelData.setting = document.getElementById('setting').value;
 	       novelData.numChapters = parseInt(document.getElementById('numChapters').value);
 	       novelData.chapterLength = parseInt(document.getElementById('chapterLength').value);
-	       novelData.authorStyle = document.getElementById('authorStyle').value;
+	       novelData.authorStyle = nwCollectAuthorStyle();
+	       nwCollectGenreSpec();
 	       novelData.styleGuide = document.getElementById('styleGuide').value;
 	       novelData.characters = (typeof nwCollectCharactersFromDom === 'function')
 	           ? nwCollectCharactersFromDom()
 	           : Array.from(document.getElementsByClassName('character')).map((c, i) => {
-	           const existing = novelData.characters[i] || {};
+	           const existing = {}; /* #183 F2: never borrow another character's record by position */
 	           const domName = (c.querySelector('.charName') && c.querySelector('.charName').value) || '';
 	           const domBack = (c.querySelector('.charBackstory') && c.querySelector('.charBackstory').value) || '';
 	           const domArc = (c.querySelector('.charArc') && c.querySelector('.charArc').value) || '';
@@ -16484,6 +17051,9 @@ function isSecretField(k) { const n = normalizeName(k);
 		    document.getElementById('maxTokens').value = '6000';
 		    document.getElementById('genre').value = 'scifi';
 		    document.getElementById('authorStyle').value = '';
+		    if (document.getElementById('subGenre')) document.getElementById('subGenre').value = '';
+		    if (document.getElementById('authorStyleText')) document.getElementById('authorStyleText').value = '';
+		    nwRefreshSubGenreSuggest();
 		    document.getElementById('styleGuide').value = '';
 		    document.getElementById('title').value = '';
 		    document.getElementById('storyArc').value = '';
@@ -16499,6 +17069,7 @@ function isSecretField(k) { const n = normalizeName(k);
 			if (aiBeatReset) aiBeatReset.checked = false;
 			if (typeof renderBlueprintBeatStatus === 'function') renderBlueprintBeatStatus();
 		    document.getElementById('characterList').innerHTML = '<div class="character"><label>Name:</label><input type="text" class="charName"><label>Backstory:</label><textarea class="charBackstory"></textarea><label>Arc:</label><textarea class="charArc"></textarea></div>';
+		    if (typeof nwEnsureCardCharId === 'function') nwEnsureCardCharId(document.querySelector('#characterList .character'), '');
 		    document.getElementById('subplotList').innerHTML = '<div class="subplot-section"><label>Subplot 1:</label><textarea class="subplot" style="height: 300px;"></textarea></div>';
 			document.getElementById('numCharacters').value = '10';
 			document.getElementById('minSubplots').value = '5';

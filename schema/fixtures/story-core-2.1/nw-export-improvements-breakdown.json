@@ -1,0 +1,214 @@
+{
+  "schemaVersion": "2.1",
+  "coreVersion": "2.1",
+  "sourceTool": "NovelWriter",
+  "sourceVersion": "0.3.4",
+  "exportedAt": "2026-12-29T00:00:00.000Z",
+  "workType": "fiction",
+  "novelData": {
+    "maxTokens": 6000,
+    "genre": "scifi",
+    "title": "Improvements export (fake data)",
+    "storyArc": "",
+    "generalPlot": "",
+    "setting": "",
+    "numChapters": 10,
+    "chapterLength": 2000,
+    "authorStyle": "",
+    "styleGuide": "",
+    "author": "",
+    "characters": [
+      {
+        "id": "char-3",
+        "name": "",
+        "backstory": "",
+        "arc": ""
+      },
+      {
+        "id": "char",
+        "name": "",
+        "backstory": "",
+        "arc": ""
+      },
+      {
+        "id": "char-2",
+        "name": "",
+        "backstory": "",
+        "arc": ""
+      }
+    ],
+    "subplots": [
+      "",
+      ""
+    ],
+    "novelOutline": "",
+    "plotOutline": "",
+    "storyArcOutline": "",
+    "chapterBlueprints": [],
+    "chapterOutlines": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "chapterArcs": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "chapters": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "editedChapters": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "bookText": "",
+    "bookImprovementsWithStatus": [
+      {
+        "text": "Tighten chapter 2",
+        "status": "To Incorporate",
+        "breakdown": null
+      },
+      {
+        "text": "Add sensory detail",
+        "status": "Incorporated",
+        "breakdown": {
+          "characters": "Give Mara a scar.",
+          "subplots": "No changes suggested."
+        }
+      }
+    ],
+    "outlineImprovements": "",
+    "continuityStrictMode": true,
+    "autoContinuityAudit": true,
+    "skipAutoRevision": false,
+    "aiBeatCheck": false,
+    "chapterScorecards": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "chapterFactChecks": [
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      []
+    ],
+    "factChecks": {
+      "entries": [],
+      "quirks": []
+    },
+    "workflowStage": "",
+    "workflowLog": [],
+    "chapterContinuityPackets": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "continuityTracker": {
+      "chapters": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "characterArcProgress": [],
+      "storyArcProgress": {}
+    },
+    "continuityFindings": [],
+    "tokenUsage": null,
+    "qualitySamples": [],
+    "kbEnabled": false,
+    "lastQualityGate": null,
+    "qualityFindings": [],
+    "nwSchemaVersion": 1,
+    "chapterIds": [
+      "ch_5i8tiuuue4",
+      "ch_1hlank2ntm",
+      "ch_ekw7vf5ks3",
+      "ch_e1kfu4j63p",
+      "ch_do7ftr162m",
+      "ch_l9vhi7bzz8",
+      "ch_9f7ei24ee9",
+      "ch_a4spyl7xz2",
+      "ch_pe0f1i0fug",
+      "ch_55zbqgdzb2"
+    ],
+    "bookId": "book-c7c7ed26-e690-49ac-a96a-66cee8950d01",
+    "requestLog": {
+      "lastPrompt": "No requests made yet.",
+      "status": "Idle",
+      "returnedInfo": "No response yet.",
+      "tokenUsage": "Not available",
+      "cost": "Not available",
+      "originTab": null,
+      "contextPackChars": null,
+      "tokenUsageDetail": null
+    }
+  },
+  "nwTiming": {
+    "version": "8b.1",
+    "exportedAt": "2026-12-29T00:00:00.000Z",
+    "runLabel": "",
+    "stats": [],
+    "sessionLog": [],
+    "lastChain": null
+  }
+}

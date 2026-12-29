@@ -63,6 +63,10 @@ jobs:
         timeout-minutes: 5
         run: npm run test:smoke:nw-s1-pin
 
+      - name: NovelWriter GMC-1a storage smoke (#183)
+        timeout-minutes: 5
+        run: npm run test:smoke:nw-gmc1
+
       - name: NovelWriter QCAT harness smoke (QH:23 REQ-SCH-07)
         timeout-minutes: 5
         run: npm run test:smoke:nw-qcat-harness
@@ -78,6 +82,10 @@ jobs:
       - name: Story Core 2.1 chapterPlan/sceneCard smoke
         timeout-minutes: 5
         run: npm run test:smoke:nw-story-core-21
+
+      - name: Story Core 2.1 typed legacy novelData + requestLog smoke (#181)
+        timeout-minutes: 5
+        run: npm run test:smoke:nw-story-core-181
 
       - name: NovelWriter autosave + shared isSecretField smoke
         timeout-minutes: 5
