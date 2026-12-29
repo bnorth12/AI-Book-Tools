@@ -543,15 +543,14 @@ function rslApplyDeltaAndCommit(ledger, opts) {
   };
 }
 
-const RSL_FOLD_MAP = { 'ſ': 's', 'ı': 'i', 'İ': 'I', 'K': 'K', '̇': '-' };
+const RSL_FOLD_MAP = { '\u017F': 's', '\u0131': 'i', '\u0130': 'I', '\u212A': 'K', '\u0307': '-' };
 
 function rslFoldCase(s) {
-  return String(s).replace(/[ſıİK̇]/g, (c) => RSL_FOLD_MAP[c]);
+  return String(s).replace(/[\u017F\u0131\u0130\u212A\u0307]/g, (c) => RSL_FOLD_MAP[c]);
 }
 
 function rslNormalizeKeyName(k) {
-  return rslFoldCase(k).toLowerCase().replace(/[-_
-  ]/g, '');
+  return rslFoldCase(k).toLowerCase().replace(/[-_\r\n\u2028\u2029]/g, '');
 }
 
 const RSL_SECRET_EXACT = new Set([
@@ -703,21 +702,14 @@ function rslIsUrlTokenSensitive(tok) {
   return false;
 }
 
-const RSL_MULTILINE_USERINFO_RE = /[a-zA-Z][a-zA-Z0-9+.-]*://(?=[^/@])[
-  ]*[^/@
-  ][^/@
-  :]*[
-  ]*:[
-  ]*(?:[^/@
-  ]+[
-  ]*)?@[^s"'<>]*/g;
-const RSL_URL_CANDIDATE_RE = /(?:[a-zA-Z][a-zA-Z0-9+.-]*://|//|(?<![A-Za-z0-9._~%+/@-])[A-Za-z0-9-]+.[A-Za-z]{2,}(?=[/?#]))[^s<>"'`]*/g;
+const RSL_MULTILINE_USERINFO_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?=[^/@])[\r\n\u2028\u2029]*[^/@\r\n\u2028\u2029][^/@\r\n\u2028\u2029:]*[\r\n\u2028\u2029]*:[\r\n\u2028\u2029]*(?:[^/@\r\n\u2028\u2029]+[\r\n\u2028\u2029]*)?@[^\s"'<>]*/g;
+const RSL_URL_CANDIDATE_RE = /(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|\/\/|(?<![A-Za-z0-9._~%+/@-])[A-Za-z0-9-]+\.[A-Za-z]{2,}(?=[/?#]))[^\s<>"'\x60]*/g;
 
 function rslRedactUrlsInText(str) {
   let s = str.replace(RSL_MULTILINE_USERINFO_RE, '[REDACTED]');
   s = s.replace(RSL_URL_CANDIDATE_RE, (match) => {
     let end = match.length;
-    while (end > 0 && /[.,;:!?)]}]/.test(match[end - 1])) end--;
+    while (end > 0 && /[.,;:!?)\]}]/.test(match[end - 1])) end--;
     const coreTok = match.slice(0, end);
     const trail = match.slice(end);
     if (rslIsUrlTokenSensitive(coreTok)) {
@@ -733,16 +725,16 @@ function rslDefaultRedact(input) {
   // Redact credentialed URLs (user:pass@host, TOKEN@host) and secret query/fragment URLs (scheme & bare-domain)
   s = rslRedactUrlsInText(s);
   // Redact common API key and token formats
-  s = s.replace(/github_pat_[A-Za-z0-9_]{8,}/g, '[REDACTED]');
-  s = s.replace(/(?:AKIA|ASIA)[0-9A-Z]{16}/g, '[REDACTED]');
-  s = s.replace(/eyJ[A-Za-z0-9_-]{4,}.[A-Za-z0-9_-]{4,}.[A-Za-z0-9_-]{4,}/g, '[REDACTED]');
-  s = s.replace(/xox[baprs]-[A-Za-z0-9-]{8,}/g, '[REDACTED]');
-  s = s.replace(/ya29.[A-Za-z0-9._-]{8,}/g, '[REDACTED]');
-  s = s.replace(/npm_[A-Za-z0-9]{8,}/g, '[REDACTED]');
-  s = s.replace(/(?:xai|sk|pk|rk)-[A-Za-z0-9_-]{8,}/g, '[REDACTED]');
-  s = s.replace(/(?:xai|sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|hf)_[A-Za-z0-9_-]{8,}/g, '[REDACTED]');
-  s = s.replace(/AIza[A-Za-z0-9_-]{10,}/g, '[REDACTED]');
-  s = s.replace(/Bearers+[A-Za-z0-9._~+/-]{8,}/gi, 'Bearer [REDACTED]');
+  s = s.replace(/\bgithub_pat_[A-Za-z0-9_]{8,}\b/g, '[REDACTED]');
+  s = s.replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED]');
+  s = s.replace(/\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g, '[REDACTED]');
+  s = s.replace(/\bxox[baprs]-[A-Za-z0-9-]{8,}\b/g, '[REDACTED]');
+  s = s.replace(/\bya29\.[A-Za-z0-9._-]{8,}\b/g, '[REDACTED]');
+  s = s.replace(/\bnpm_[A-Za-z0-9]{8,}\b/g, '[REDACTED]');
+  s = s.replace(/\b(?:xai|sk|pk|rk)-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
+  s = s.replace(/\b(?:xai|sk|pk|rk|ghp|gho|ghu|ghs|ghr|glpat|hf)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
+  s = s.replace(/\bAIza[A-Za-z0-9_-]{10,}\b/g, '[REDACTED]');
+  s = s.replace(/\bBearer\s+[A-Za-z0-9._~+/-]{8,}\b/gi, 'Bearer [REDACTED]');
   return s;
 }
 
