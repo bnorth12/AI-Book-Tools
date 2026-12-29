@@ -111,6 +111,14 @@ jobs:
         timeout-minutes: 5
         run: npm run test:ci:nw-smokes-wired
 
+      - name: Rolling State Ledger core smoke
+        timeout-minutes: 5
+        run: npm run test:smoke:rsl-core
+
+      - name: "CI guard: Rolling State Ledger core parity"
+        timeout-minutes: 5
+        run: npm run test:ci:rsl-parity
+
       - name: Lint HTML files
         run: |
           npx htmlhint "**/*.html"
